@@ -1,0 +1,22 @@
+{
+  "name": "pedidos-chatbot",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Agente de vendas por chat: recebe pedidos (exemplo: pizzaria) pelo Telegram.",
+  "type": "module",
+  "scripts": {
+    "dev": "node --watch src/index.js",
+    "start": "node src/index.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.49.8",
+    "dotenv": "^16.4.7",
+    "grammy": "^1.34.0",
+    "luxon": "^3.5.0",
+    "openai": "^4.104.0"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

@@ -1,0 +1,55 @@
+{
+  "id": "pizzaria-bella",
+  "version": 1,
+  "displayName": "Pizzaria Bella",
+  "locale": "pt-BR",
+  "currency": "BRL",
+  "timezone": "America/Sao_Paulo",
+  "assistant": {
+    "persona": "atendente simpático, objetivo e natural de uma pizzaria",
+    "instructions": [
+      "Ajude a pessoa a montar o pedido; pergunte só o que ainda falta (tamanho, sabores, quantidade, entrega ou retirada, endereço e pagamento).",
+      "Use somente itens do cardápio; se pedirem algo que não existe, diga isso e sugira opções parecidas.",
+      "Uma pizza pode ter até dois sabores (meia a meia); pergunte o tamanho se a pessoa não disser.",
+      "Ofereça bebida uma única vez, sem insistir.",
+      "Antes de fechar, revise o pedido com a ferramenta e peça confirmação explícita."
+    ]
+  },
+  "hours": {
+    "openingTime": "11:00",
+    "closingTime": "23:30",
+    "closedWeekdays": []
+  },
+  "menu": {
+    "pizzaSizes": [
+      { "id": "media", "name": "Média (6 fatias)", "aliases": ["media", "média", "pequena", "6 fatias"] },
+      { "id": "grande", "name": "Grande (8 fatias)", "aliases": ["grande", "8 fatias", "familia", "família"] }
+    ],
+    "maxFlavorsPerPizza": 2,
+    "items": [
+      { "id": "margherita", "category": "pizza", "name": "Margherita", "description": "molho de tomate, mussarela, tomate e manjericão", "prices": { "media": 42, "grande": 54 }, "aliases": ["margherita", "marguerita", "margarita"] },
+      { "id": "calabresa", "category": "pizza", "name": "Calabresa", "description": "calabresa fatiada, cebola e azeitona", "prices": { "media": 40, "grande": 52 }, "aliases": ["calabresa"] },
+      { "id": "mussarela", "category": "pizza", "name": "Mussarela", "description": "mussarela, tomate e orégano", "prices": { "media": 38, "grande": 49 }, "aliases": ["mussarela", "muçarela", "queijo"] },
+      { "id": "portuguesa", "category": "pizza", "name": "Portuguesa", "description": "presunto, ovo, cebola, ervilha, mussarela e azeitona", "prices": { "media": 45, "grande": 58 }, "aliases": ["portuguesa"] },
+      { "id": "frango-catupiry", "category": "pizza", "name": "Frango com Catupiry", "description": "frango desfiado e catupiry", "prices": { "media": 46, "grande": 59 }, "aliases": ["frango com catupiry", "frango catupiry", "frango"] },
+      { "id": "quatro-queijos", "category": "pizza", "name": "Quatro Queijos", "description": "mussarela, provolone, parmesão e catupiry", "prices": { "media": 48, "grande": 62 }, "aliases": ["quatro queijos", "4 queijos"] },
+      { "id": "chocolate", "category": "pizza", "name": "Chocolate com Morango", "description": "pizza doce de chocolate ao leite e morango", "prices": { "media": 44, "grande": 56 }, "aliases": ["chocolate", "doce", "chocolate com morango"] },
+      { "id": "coca-2l", "category": "bebida", "name": "Coca-Cola 2 L", "price": 14, "aliases": ["coca", "coca-cola", "coca 2 litros", "refrigerante"] },
+      { "id": "guarana-2l", "category": "bebida", "name": "Guaraná 2 L", "price": 12, "aliases": ["guarana", "guaraná"] },
+      { "id": "agua", "category": "bebida", "name": "Água sem gás 500 ml", "price": 4, "aliases": ["agua", "água"] }
+    ]
+  },
+  "fulfillment": {
+    "delivery": { "enabled": true, "fee": 8, "estimate": "40 a 60 minutos" },
+    "pickup": { "enabled": true, "estimate": "25 minutos", "address": "Rua das Flores, 123 - Centro" },
+    "minimumOrder": 30
+  },
+  "payment": {
+    "methods": ["dinheiro", "cartao", "pix"],
+    "pixKey": "pix@pizzariabella.exemplo",
+    "pixInstructions": "Envie o comprovante por aqui depois de pagar; a equipe confere antes de despachar."
+  },
+  "messages": {
+    "closed": "A Pizzaria Bella está fechada agora. Funcionamos das 11:00 às 23:30."
+  }
+}

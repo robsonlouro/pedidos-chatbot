@@ -1,0 +1,190 @@
+import OpenAI from 'openai';
+import { DateTime } from 'luxon';
+import { config } from './config.js';
+import { addItem, addPizza, cartSummary, normalizeCart, setFulfillment, setPayment, setQuantity } from './cart.js';
+import { appendTurn, sanitizeHistory } from './conversation-history.js';
+import { safeError } from './log-safety.js';
+import { plainText } from './plain-text.js';
+import { STATUS_LABELS } from './order-service.js';
+
+// O bot só fala quando a pessoa escreve: "um momento" deixa o cliente esperando
+// uma mensagem que nunca chega (lição do agente de agendamento, 12/11/2026).
+export const TOOL_FAILURE_MESSAGE = 'Falha técnica. Peça desculpas e peça para a pessoa tentar de novo em alguns minutos. Não diga "um momento" nem que vai tentar de novo: você só volta a falar quando a pessoa escrever.';
+export const REVIEW_MESSAGE = 'Nada foi pedido ainda. Mostre este resumo e pergunte se a pessoa confirma. A mensagem vai com os botões "Confirmar pedido" e "Alterar"; ela também pode responder "sim" por escrito. Não diga que o pedido foi feito, enviado ou confirmado.';
+
+// Um pedido completo numa mensagem pede até 5 ferramentas em sequência; sobra folga.
+const MAX_ROUNDS = 8;
+
+export function createTools(runtime) {
+  const sizeIds = runtime.sizes.map((size) => size.id);
+  const fn = (name, description, properties = {}, required = []) => ({
+    type: 'function',
+    function: { name, description, parameters: { type: 'object', properties, required, additionalProperties: false } },
+  });
+  return [
+    fn('ver_cardapio', 'Lista itens e preços do cardápio. Use antes de afirmar preços ou sabores.', {
+      categoria: { type: 'string', enum: ['pizza', 'bebida', 'sobremesa'] },
+    }),
+    fn('adicionar_pizza', 'Adiciona pizza ao carrinho. Um sabor, ou dois para meia a meia (cobra o sabor mais caro).', {
+      tamanho: { type: 'string', enum: sizeIds },
+      sabores: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: runtime.maxFlavors, description: 'IDs ou nomes dos sabores do cardápio.' },
+      quantidade: { type: 'integer', minimum: 1, maximum: 20 },
+      observacao: { type: 'string', description: 'Pedido especial do cliente, como "sem cebola".' },
+    }, ['tamanho', 'sabores']),
+    fn('adicionar_item', 'Adiciona bebida ou sobremesa ao carrinho.', {
+      produto: { type: 'string', description: 'ID ou nome do item do cardápio.' },
+      quantidade: { type: 'integer', minimum: 1, maximum: 20 },
+      observacao: { type: 'string' },
+    }, ['produto']),
+    fn('alterar_quantidade', 'Muda a quantidade de um item do carrinho; 0 remove.', {
+      item_id: { type: 'string', description: 'ID da linha do carrinho, como L1.' },
+      quantidade: { type: 'integer', minimum: 0, maximum: 20 },
+    }, ['item_id', 'quantidade']),
+    fn('ver_carrinho', 'Mostra itens, valores e total atuais do carrinho.'),
+    fn('definir_entrega', 'Define entrega (com endereço) ou retirada no balcão.', {
+      tipo: { type: 'string', enum: ['entrega', 'retirada'] },
+      endereco: { type: 'string', description: 'Rua, número e bairro, exatamente como o cliente disse.' },
+      referencia: { type: 'string', description: 'Complemento ou ponto de referência.' },
+    }, ['tipo']),
+    fn('definir_pagamento', 'Define a forma de pagamento.', {
+      forma: { type: 'string', enum: runtime.payment.methods },
+      troco_para: { type: 'number', description: 'Só para dinheiro: valor da nota para o troco, em reais.' },
+    }, ['forma']),
+    fn('revisar_pedido', 'Valida o carrinho e prepara o resumo para o cliente confirmar. Não faz o pedido.'),
+    fn('consultar_meus_pedidos', 'Lista os últimos pedidos do cliente com o status.'),
+  ];
+}
+
+function menuText(runtime, category) {
+  const items = runtime.items.filter((item) => !category || item.category === category);
+  return items.map((item) => {
+    const price = item.category === 'pizza'
+      ? runtime.sizes.map((size) => `${size.name} ${runtime.formatMoney(Math.round(item.prices[size.id] * 100))}`).join(', ')
+      : runtime.formatMoney(Math.round(item.price * 100));
+    const description = item.description ? ` (${item.description})` : '';
+    return `${item.id} | ${item.name}${description}: ${price}`;
+  }).join('\n');
+}
+
+async function updateCart(business, sessions, identity, change) {
+  const session = await sessions.getSession(identity);
+  const result = change(normalizeCart(session.cart));
+  if (!result.ok) return { ok: false, message: result.error };
+  // Qualquer mudança derruba uma revisão anterior: o "sim" passa a não valer até nova revisão.
+  await sessions.saveSession(identity, { ...session, cart: result.cart, pendingOrder: null });
+  return { ok: true, carrinho: cartSummary(business, result.cart) };
+}
+
+const CART_TOOLS = new Set(['adicionar_pizza', 'adicionar_item', 'alterar_quantidade', 'definir_entrega', 'definir_pagamento']);
+
+async function executeTool(name, args, { identity, runtime: business, sessions, orderService, repository, effects }) {
+  // Mudar o carrinho depois de revisar, no mesmo turno, tira os botões da revisão antiga.
+  if (CART_TOOLS.has(name)) delete effects.review;
+  switch (name) {
+    case 'ver_cardapio':
+      return { ok: true, cardapio: menuText(business, args.categoria) };
+    case 'adicionar_pizza':
+      return updateCart(business, sessions, identity, (cart) => addPizza(business, cart, { size: args.tamanho, flavors: args.sabores, quantity: args.quantidade, notes: args.observacao }));
+    case 'adicionar_item':
+      return updateCart(business, sessions, identity, (cart) => addItem(business, cart, { product: args.produto, quantity: args.quantidade, notes: args.observacao }));
+    case 'alterar_quantidade':
+      return updateCart(business, sessions, identity, (cart) => setQuantity(cart, args.item_id, args.quantidade));
+    case 'definir_entrega':
+      return updateCart(business, sessions, identity, (cart) => setFulfillment(business, cart, { type: args.tipo, address: args.endereco, reference: args.referencia }));
+    case 'definir_pagamento':
+      return updateCart(business, sessions, identity, (cart) => setPayment(business, cart, { method: args.forma, changeFor: args.troco_para }));
+    case 'ver_carrinho': {
+      const cart = normalizeCart((await sessions.getSession(identity)).cart);
+      if (!cart.lines.length) return { ok: true, carrinho: 'vazio' };
+      return { ok: true, itens: cart.lines.map((line) => ({ item_id: line.id })), carrinho: cartSummary(business, cart) };
+    }
+    case 'revisar_pedido': {
+      const review = await orderService.review(identity);
+      if (!review.ok) return { ok: false, falta: review.missing, message: 'Explique o que falta e ajude a completar. Nada foi pedido.' };
+      effects.review = { confirmationKey: review.confirmationKey };
+      return { ok: true, resumo: review.summary, message: REVIEW_MESSAGE };
+    }
+    case 'consultar_meus_pedidos': {
+      const orders = await repository.listByCustomer(identity, 5);
+      if (!orders.length) return { ok: true, pedidos: [], message: 'A pessoa ainda não tem pedidos.' };
+      return { ok: true, pedidos: orders.map((order) => ({ numero: order.orderNumber, status: STATUS_LABELS[order.status] || order.status, total: business.formatMoney(order.totalCents) })) };
+    }
+    default:
+      return { ok: false, message: 'Ferramenta desconhecida.' };
+  }
+}
+
+function systemPrompt(business, session, now) {
+  const { fulfillment, payment } = business;
+  const cart = normalizeCart(session.cart);
+  let cartState = 'vazio';
+  if (cart.lines.length) {
+    try { cartState = cartSummary(business, cart); } catch { cartState = 'contém item que saiu do cardápio; peça para remover'; }
+  }
+  const options = [
+    fulfillment.delivery.enabled ? `entrega (taxa ${business.formatMoney(business.deliveryFeeCents())}, ${fulfillment.delivery.estimate})` : null,
+    fulfillment.pickup.enabled ? `retirada em ${fulfillment.pickup.address} (${fulfillment.pickup.estimate})` : null,
+  ].filter(Boolean).join('; ');
+  return `Você é ${business.business.assistant.persona} da ${business.business.displayName}. Responda em português do Brasil, em texto simples (sem Markdown), com frases curtas.
+
+Agora: ${now.setZone(business.timezone).setLocale('pt-BR').toFormat("cccc, dd/LL/yyyy HH:mm")}. ${business.isOpen(now) ? 'A pizzaria está aberta.' : business.business.messages.closed}
+
+Cardápio (id | nome: preço):
+${menuText(business)}
+
+Entrega ou retirada: ${options}. Pedido mínimo: ${business.formatMoney(business.minimumOrderCents())} sem a taxa. Pagamento: ${payment.methods.join(', ')} (dinheiro e cartão na entrega ou retirada; Pix com chave enviada depois da confirmação).
+
+Instruções da casa:
+${business.business.assistant.instructions.map((line) => `- ${line}`).join('\n')}
+
+Regras do sistema:
+- Use as ferramentas para mexer no carrinho; nunca calcule preços ou totais de cabeça.
+- Antes de fechar, chame revisar_pedido. Ela não faz o pedido: o pedido só é registrado quando a pessoa toca em "Confirmar pedido" ou responde "sim" à revisão, e quem responde nesse momento é o sistema, não você.
+- Nunca diga que o pedido foi feito, enviado à cozinha ou confirmado.
+- Se a pessoa mudar algo depois da revisão, ajuste o carrinho e revise de novo.
+- Você só fala quando a pessoa escreve: nunca diga "um momento" ou "vou verificar"; se uma ferramenta falhar, peça desculpas e peça para tentar de novo em alguns minutos.
+- Para falar com uma pessoa da equipe, oriente a enviar /humano.
+
+Carrinho atual:
+${cartState}`;
+}
+
+export async function answerWithAI({ identity, text, customerName, session, runtime: business, sessions, orderService, repository, modelClient = null, effects = {}, now = DateTime.now() }) {
+  if (!modelClient && !config.openaiApiKey) throw new Error('OPENAI_API_KEY não configurada.');
+  const client = modelClient || new OpenAI({ apiKey: config.openaiApiKey });
+  const history = sanitizeHistory(session.history);
+  const tools = createTools(business);
+  const messages = [{ role: 'system', content: systemPrompt(business, session, now) }, ...history, { role: 'user', content: text }];
+
+  async function saveTurn(reply) {
+    const latest = await sessions.getSession(identity);
+    await sessions.saveSession(identity, { ...latest, customerName: customerName || latest.customerName, history: appendTurn(history, { user: text, assistant: reply }) });
+  }
+
+  for (let round = 0; round < MAX_ROUNDS; round += 1) {
+    const response = await client.chat.completions.create({ model: config.openaiModel, messages, tools, tool_choice: 'auto', temperature: 0.2, max_tokens: 450 });
+    const message = response.choices[0].message;
+    messages.push(message);
+    if (!message.tool_calls?.length) {
+      const reply = plainText(message.content) || 'O que você gostaria de pedir?';
+      await saveTurn(reply);
+      return reply;
+    }
+    for (const call of message.tool_calls) {
+      let args;
+      try { args = JSON.parse(call.function.arguments || '{}'); } catch { args = {}; }
+      let result;
+      try {
+        result = await executeTool(call.function.name, args, { identity, runtime: business, sessions, orderService, repository, effects });
+      } catch (error) {
+        console.error(`Falha na ferramenta ${call.function.name}:`, safeError(error));
+        result = { ok: false, systemFailure: true, message: TOOL_FAILURE_MESSAGE };
+      }
+      messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(result) });
+    }
+  }
+  const reply = 'Desculpe, me enrolei aqui. Pode repetir o que você gostaria?';
+  await saveTurn(reply);
+  return reply;
+}
+
