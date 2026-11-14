@@ -22,6 +22,7 @@ Um agente de vendas por chat que recebe pedidos de um negócio (exemplo: pizzari
 | `src/order-service.js` | Revisão, confirmação (botão ou texto), gravação idempotente, aviso à equipe, mudança de status e aviso ao cliente. |
 | `src/order-repository.js` | Pedidos no Supabase (`orders`) ou em memória. |
 | `src/ai.js` | Ferramentas, prompt e laço do modelo (até 8 rodadas, porque um pedido completo numa mensagem pede até 5 ferramentas em sequência). Com o pedido completo, a resposta é o resumo oficial do código, com revisão automática se o modelo não revisou; inclusões repetidas na mesma mensagem são ignoradas. |
+| `src/review-buttons.js` | Decide quando os botões da revisão saem da mensagem e os remove sem deixar uma falha do Telegram atrapalhar a resposta. |
 | `src/index.js` | Telegram: comandos do cliente e da equipe, botões, atendimento humano e servidor do webhook. |
 | Herdados sem mudança | `identity.js`, `conversation-history.js`, `plain-text.js`, `handoff*.js`, `supabase-session-store.js`, `webhook-security.js`, `log-safety.js`. |
 
@@ -81,4 +82,9 @@ Com a versão d07ff1e no ar, pelo Telegram Web, como cliente e equipe ao mesmo t
 4. `/status 1 preparo`: o cliente recebeu "Seu pedido #1 está em preparo!" e a equipe, "Cliente avisado".
 5. `/meuspedidos`: "#1 · Em preparo · R$ 76,00".
 
-Observação: os botões continuam visíveis depois da confirmação (tocar de novo não faz nada). Removê-los da mensagem é uma melhoria de interface pendente.
+Observação: os botões continuam visíveis depois da confirmação (tocar de novo não faz nada). Corrigido em 6.6.
+
+### 6.6 Botões somem depois de usados e CI (14/11/2026)
+
+1. **Botões.** Depois de um toque em "Confirmar pedido" que grava o pedido, ou que encontra a revisão já usada, antiga ou com o carrinho incompleto, o bot tira os botões da mensagem (`editMessageReplyMarkup`). "Alterar" também tira. Os botões ficam se o pedido ainda está sendo registrado (`busy`) ou se a gravação falhou, para a pessoa poder tentar de novo. Uma falha ao editar a mensagem (mensagem antiga demais, já sem botões) só vai para o log e não muda a resposta. Quando a pessoa confirma digitando "sim", a mensagem com os botões não é editada (o bot não guarda o ID dela); um toque posterior responde "Não há pedido aguardando confirmação" e aí os botões somem. 4 testes novos, 76 no total.
+2. **CI.** `.github/workflows/test.yml` roda `node --check src/index.js` e `npm test` em Node 22 e 24, a cada push no `main` e a cada PR. Como o token do `gh` não tem o escopo `workflow`, o arquivo foi criado pelo site do GitHub, num PR próprio.
