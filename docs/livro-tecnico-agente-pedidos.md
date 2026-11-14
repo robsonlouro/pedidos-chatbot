@@ -43,3 +43,16 @@ Um agente de vendas por chat que recebe pedidos de um negócio (exemplo: pizzari
 Projeto criado a partir da base do agente de agendamento, com histórico Git novo. Removidos agenda, Apps Script, aprovação da equipe e cancelamento de horários; escrito o domínio de pedidos. 68 testes (carrinho, serviço de pedidos, repositório, fluxo de IA e os módulos herdados).
 
 Achado durante os testes: com o limite de 5 rodadas do agente de agendamento, uma mensagem com o pedido inteiro terminava em "me enrolei"; o limite passou para 8.
+
+### 6.2 Primeiro deploy (13–14/11/2026)
+
+- Bot `@mvpcomerciobot`, serviço `pedidos-chatbot` no Render (projeto "MVP Comércio") e projeto Supabase `comercio-chatbot`. O plano gratuito não permitia mais projetos, então o antigo `barbearia-chatbot-dev` foi renomeado e reaproveitado: as tabelas da barbearia continuam lá, sem uso, e o esquema de pedidos foi aplicado por cima (`create table if not exists`; a `conversation_sessions` da barbearia tem as mesmas colunas e chave).
+- Três falhas de configuração, todas com o bot respondendo "Tive um problema para responder agora":
+  1. `Invalid path specified in request URL`: `SUPABASE_URL` com caminho a mais.
+  2. `permission denied for table conversation_sessions`: a chave no Render era a pública. A consulta a `pg_class.relacl` mostrou `service_role` com acesso total e `anon` sem acesso, o que isolou a causa.
+  3. Por precaução, `schema.sql` agora termina com `grant` explícito para `service_role`, porque projetos novos do Supabase podem não liberar as tabelas para a API.
+- Fora do horário (11:00–23:30), o bot responde e avisa que está fechado; a IA nem monta o carrinho.
+
+### 6.3 Aberto 24 horas para testes (14/11/2026)
+
+A pedido da pessoa usuária, o exemplo passou a funcionar da meia-noite à meia-noite (`00:00` às `00:00`), para testar a qualquer hora; o horário real entra quando for para produção. Abertura igual ao fechamento, antes rejeitada na validação, agora significa aberto 24 horas (`closedWeekdays` continua valendo). Os testes de carrinho e de pedidos fixam o próprio horário (11:00–23:30), para não depender do arquivo de exemplo.

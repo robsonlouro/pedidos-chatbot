@@ -16,8 +16,8 @@
     ]
   },
   "hours": {
-    "openingTime": "11:00",
-    "closingTime": "23:30",
+    "openingTime": "00:00",
+    "closingTime": "00:00",
     "closedWeekdays": []
   },
   "menu": {
@@ -50,6 +50,6 @@
     "pixInstructions": "Envie o comprovante por aqui depois de pagar; a equipe confere antes de despachar."
   },
   "messages": {
-    "closed": "A Pizzaria Bella está fechada agora. Funcionamos das 11:00 às 23:30."
+    "closed": "A Pizzaria Bella está fechada agora. Volte mais tarde."
   }
 }
