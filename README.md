@@ -40,6 +40,11 @@ Em modo webhook (`POLLING=false`, padrão no Render), `TELEGRAM_WEBHOOK_SECRET` 
 
 Crie um projeto, abra o SQL Editor, **cole o conteúdo** de `supabase/schema.sql` (não o caminho) e execute. No Render, configure `SUPABASE_URL` e `SUPABASE_SERVICE_ROLE_KEY` como **Environment Variables**, não Secret Files: sem elas, sessões e pedidos ficam só na memória do processo e somem a cada deploy.
 
+Erros comuns na configuração:
+
+- `Invalid path specified in request URL`: o `SUPABASE_URL` tem caminho a mais. Use só `https://<projeto>.supabase.co`, sem `/rest/v1/`.
+- `permission denied for table conversation_sessions`: a chave é a pública (`anon` ou `sb_publishable_...`). Use a `service_role` (aba de chaves legadas) ou uma Secret key (`sb_secret_...`).
+
 ## Render
 
 Web Service Node, `npm install` e `npm start`. Variáveis: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `TELEGRAM_STAFF_IDS`, `OPENAI_API_KEY`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`. O webhook é registrado sozinho a cada partida, usando `RENDER_EXTERNAL_URL`.

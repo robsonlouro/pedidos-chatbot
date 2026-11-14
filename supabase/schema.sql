@@ -37,3 +37,8 @@ create index if not exists orders_open_idx on public.orders (business_id, status
 
 alter table public.conversation_sessions enable row level security;
 alter table public.orders enable row level security;
+
+-- Projetos novos do Supabase não liberam as tabelas automaticamente para a API;
+-- sem isto o bot recebe "permission denied" (14/11/2026). Só o servidor (service_role) acessa.
+grant usage on schema public to service_role;
+grant select, insert, update, delete on public.conversation_sessions, public.orders to service_role;

@@ -17,8 +17,9 @@ Use este texto para retomar o projeto com uma IA.
 - No Supabase de produção, a proteção do Claude Code bloqueia o "Run" do SQL Editor: deixar o SQL pronto no editor e a pessoa usuária clica.
 - O token do `gh` não tem o escopo `workflow`: arquivos em `.github/workflows` são criados pelo site do GitHub.
 
-## Estado — 13/11/2026
+## Estado — 14/11/2026
 
-- Código e testes prontos (68 testes).
-- Pendente: criar o bot no BotFather, o projeto no Supabase (pausar `barbearia-chatbot-dev` para caber no plano gratuito), aplicar `supabase/schema.sql`, criar o serviço no Render e testar ponta a ponta no Telegram.
+- Código e testes prontos (69 testes).
+- No ar: bot `@mvpcomerciobot`, serviço `pedidos-chatbot` no Render (projeto "MVP Comércio", https://pedidos-chatbot.onrender.com) e Supabase `comercio-chatbot` (antigo `barbearia-chatbot-dev` renomeado; as tabelas da barbearia continuam lá, sem uso).
+- `/start` verificado em 14/11 às 08:23. Pendente: pedido completo no Telegram dentro do horário (11:00–23:30), incluindo confirmação, aviso à equipe e `/status`.
 - Depois: CI pelo site do GitHub; seletor de agentes; Instagram.
