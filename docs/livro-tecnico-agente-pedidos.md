@@ -26,7 +26,9 @@ Um agente de vendas por chat que recebe pedidos de um negócio (exemplo: pizzari
 | `src/delivery-zones-repository.js` | Lê os bairros da tabela `delivery_zones` e troca a lista do runtime; banco vazio, fora do ar ou com linha inválida mantém a lista atual. |
 | `scripts/delivery-zones-seed.js` | Gera o SQL inicial dos bairros a partir do arquivo do negócio. |
 | `src/review-buttons.js` | Decide quando os botões da revisão saem da mensagem e os remove sem deixar uma falha do Telegram atrapalhar a resposta. |
-| `src/index.js` | Telegram: comandos do cliente e da equipe, botões, atendimento humano e servidor do webhook. |
+| `src/conversation.js` | Conversa do cliente sem nada de canal: boas-vindas, cardápio, carrinho, pedidos, confirmação, "Alterar" e mensagem livre ("sim" antes da IA). Devolve `{ text, buttons }`. |
+| `src/instagram-channel.js` | Porta interna da vitrine do Instagram (`POST /channels/instagram/messages`, cabeçalho `x-vitrine-secret`) e envio de avisos ao cliente do Instagram pela vitrine (`POST <vitrine>/send`). |
+| `src/index.js` | Telegram (comandos do cliente e da equipe, teclado dos botões, atendimento humano) e servidor HTTP com o webhook do Telegram e a porta do Instagram. |
 | Herdados sem mudança | `identity.js`, `conversation-history.js`, `plain-text.js`, `handoff*.js`, `supabase-session-store.js`, `webhook-security.js`, `log-safety.js`. |
 
 ## 4. Dados
@@ -121,3 +123,14 @@ A pessoa usuária pediu taxa por bairro em Santos, com a pizzaria no Campo Grand
 - **Também:** o pagamento aparece como "na retirada" quando a pessoa vai buscar (antes dizia "Dinheiro na entrega" num pedido de retirada); o endereço de retirada do exemplo passou para o Campo Grande; o prompt reforça que a IA chama as ferramentas na mesma resposta em vez de dizer "um momento" (visto no teste das 12:59).
 
 Testes: 14 novos (96 no total). As proteções novas foram retiradas uma a uma, e cada retirada derrubou ao menos um teste; um filtro redundante foi removido por isso.
+
+### 6.9 Canal Instagram pela vitrine (14/11/2026)
+
+A pessoa usuária quer uma conta do Instagram que apresente os dois agentes (repositório `vitrine-instagram`); no Telegram, cada agente segue com o próprio bot. O Meta entrega as mensagens da conta a um único webhook, o da vitrine, que repassa a conversa ao agente escolhido.
+
+- **Núcleo sem canal (`conversation.js`):** o que antes estava nos handlers do Telegram virou funções que recebem identidade e texto e devolvem `{ text, buttons: [{ title, payload }] }`. O Telegram só traduz para `ctx.reply` e teclado; as regras não mudaram ("sim" e botão decididos pelo código, antes da IA).
+- **Porta do Instagram (`instagram-channel.js`):** `POST /channels/instagram/messages` com `x-vitrine-secret` (`VITRINE_AGENT_SECRET`, 24+ caracteres; sem ele, recusa tudo). Identidade `instagram` + ID do Instagram; os botões chegam como `payload` (`order:confirm:<chave>`, `order:edit`). Sem comandos de barra no Instagram, a mensagem inteira "cardápio", "carrinho", "meus pedidos" ou "limpar" vale como comando. Segunda trava contra reenvio pelo ID da mensagem.
+- **Atendimento humano:** pelo Instagram, "humano" orienta a usar "Trocar agente" → "Falar conosco" da vitrine, que deixa a conversa para a equipe na caixa de entrada da conta. O `/responder` da equipe continua só no Telegram.
+- **Avisos de status:** pedido feito pelo Instagram recebe o aviso pela vitrine (`VITRINE_URL/send`). O Instagram só entrega até 24 horas depois da última mensagem do cliente; fora disso, a equipe vê "Não consegui avisar o cliente".
+
+Testes: 12 novos (108 no total). Oito proteções foram retiradas uma a uma, e cada retirada derrubou ao menos um teste. Nessa checagem, a porta travava (sem responder) quando o segredo não estava configurado e a comparação lançava erro; agora todo erro inesperado vira 500, e a vitrine nunca fica esperando.

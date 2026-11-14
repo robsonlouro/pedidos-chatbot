@@ -2,7 +2,6 @@ import { Bot, InlineKeyboard } from 'grammy';
 import { createServer } from 'node:http';
 import { config } from './config.js';
 import { defaultBusinessRuntime as runtime } from './business.js';
-import { cartSummary, emptyCart, normalizeCart } from './cart.js';
 import { supabase } from './db.js';
 import { getSession, saveSession, clearSession } from './store.js';
 import { businessIdentity } from './identity.js';
@@ -10,11 +9,13 @@ import { answerWithAI } from './ai.js';
 import { createMemoryOrderRepository, createSupabaseOrderRepository } from './order-repository.js';
 import { createOrderService, parseStatusCommand, STATUS_LABELS } from './order-service.js';
 import { parseReplyCommand, parseResumeCommand } from './handoff.js';
-import { createHandoffService, isHandoffActive } from './handoff-service.js';
+import { createHandoffService } from './handoff-service.js';
 import { validateWebhookSecret, ignoreRepeatedUpdates, createTelegramWebhookHandler, catchHandlerErrors } from './webhook-security.js';
 import { safeError } from './log-safety.js';
 import { clearReviewButtons, shouldClearReviewButtons } from './review-buttons.js';
 import { refreshDeliveryZones } from './delivery-zones-repository.js';
+import { createConversation } from './conversation.js';
+import { INSTAGRAM_PATH, createInstagramChannelHandler, createVitrineSender } from './instagram-channel.js';
 
 const bot = new Bot(config.telegramToken);
 // Antes de tudo: erro em handler vira log seguro e aviso ao cliente; reentregas não repetem ações.
@@ -36,6 +37,10 @@ if (supabase && runtime.business.fulfillment.delivery.enabled) {
   setInterval(refresh, ZONES_REFRESH_MS).unref();
 }
 
+// Vitrine do Instagram: segredo compartilhado (24+ caracteres) e endereço para os avisos.
+const vitrineSecret = process.env.VITRINE_AGENT_SECRET && process.env.VITRINE_AGENT_SECRET.length >= 24 ? process.env.VITRINE_AGENT_SECRET : null;
+const sendInstagram = createVitrineSender({ url: process.env.VITRINE_URL, secret: vitrineSecret });
+
 const identityFor = (ctx) => businessIdentity(runtime.businessId, 'telegram', ctx.chat.id);
 const nameOf = (ctx) => [ctx.from?.first_name, ctx.from?.last_name].filter(Boolean).join(' ') || 'Cliente';
 const isStaff = (ctx) => config.staffIds.includes(String(ctx.from?.id));
@@ -52,9 +57,11 @@ const orderService = createOrderService({
   repository,
   sessions,
   notifyStaff,
+  // O aviso de status sai pelo canal em que o pedido foi feito.
   notifyCustomer: async (order, message) => {
-    if (order.channel !== 'telegram') throw new Error(`Canal sem envio configurado: ${order.channel}`);
-    await bot.api.sendMessage(order.externalId, message);
+    if (order.channel === 'telegram') return bot.api.sendMessage(order.externalId, message);
+    if (order.channel === 'instagram') return sendInstagram(order.externalId, message);
+    throw new Error(`Canal sem envio configurado: ${order.channel}`);
   },
 });
 
@@ -65,64 +72,32 @@ const handoffService = createHandoffService({
   sendMessage: (chatId, message) => bot.api.sendMessage(chatId, message),
 });
 
-const reviewKeyboard = (confirmationKey) => new InlineKeyboard()
-  .text('Confirmar pedido', `order:confirm:${confirmationKey}`)
-  .text('Alterar', 'order:edit');
-
-function customerMenu() {
-  const sections = [['pizza', '🍕 Pizzas'], ['bebida', '🥤 Bebidas'], ['sobremesa', '🍰 Sobremesas']];
-  const lines = [`Cardápio da ${runtime.business.displayName}`];
-  for (const [category, title] of sections) {
-    const items = runtime.items.filter((item) => item.category === category);
-    if (!items.length) continue;
-    lines.push('', title);
-    for (const item of items) {
-      const price = item.category === 'pizza'
-        ? runtime.sizes.map((size) => `${size.name.split(' ')[0]} ${runtime.formatMoney(Math.round(item.prices[size.id] * 100))}`).join(' · ')
-        : runtime.formatMoney(Math.round(item.price * 100));
-      lines.push(`• ${item.name}: ${price}`);
-    }
-  }
-  lines.push('', `Meia a meia: até ${runtime.maxFlavors} sabores, cobrado pelo mais caro.`, 'É só me dizer o que você quer!');
-  return lines.join('\n');
-}
-
-bot.command('start', async (ctx) => {
-  const identity = identityFor(ctx);
-  const session = await getSession(identity);
-  if (isHandoffActive(session)) return ctx.reply('Seu atendimento está com uma pessoa da equipe. Ela responderá por aqui.');
-  await saveSession(identity, { ...session, customerName: nameOf(ctx) });
-  const status = runtime.isOpen() ? '' : `\n\n${runtime.business.messages.closed}`;
-  return ctx.reply(`Olá! Eu sou o assistente da ${runtime.business.displayName}. 🍕\n\nMe diga o que você quer pedir, por exemplo "uma pizza grande meia calabresa meia mussarela e uma coca".\n\nComandos: /cardapio, /carrinho, /meuspedidos, /limpar e /humano.${status}`);
+const conversation = createConversation({
+  runtime,
+  sessions,
+  repository,
+  orderService,
+  aiAvailable: () => Boolean(config.openaiApiKey),
+  answer: ({ identity, text, customerName, session, effects }) => answerWithAI({ identity, text, customerName, session, runtime, sessions, orderService, repository, effects }),
 });
 
-bot.command('cardapio', (ctx) => ctx.reply(customerMenu()));
+// Botões neutros ({ title, payload }) viram teclado do Telegram.
+const keyboard = (buttons) => {
+  if (!buttons?.length) return undefined;
+  const board = new InlineKeyboard();
+  for (const button of buttons) board.text(button.title, button.payload);
+  return { reply_markup: board };
+};
+const send = (ctx, reply) => ctx.reply(reply.text, keyboard(reply.buttons));
 
-bot.command('carrinho', async (ctx) => {
-  const cart = normalizeCart((await getSession(identityFor(ctx))).cart);
-  if (!cart.lines.length) return ctx.reply('Seu carrinho está vazio. Veja o /cardapio ou me diga o que deseja.');
-  return ctx.reply(`Seu carrinho:\n\n${cartSummary(runtime, cart)}`);
-});
+const TELEGRAM_COMMANDS = 'Comandos: /cardapio, /carrinho, /meuspedidos, /limpar e /humano.';
 
-async function clearCart(ctx) {
-  const identity = identityFor(ctx);
-  const session = await getSession(identity);
-  await saveSession(identity, { ...session, cart: emptyCart(), pendingOrder: null, history: [] });
-  return ctx.reply('Pronto, esvaziei o carrinho. Quando quiser, é só pedir de novo.');
-}
-bot.command('limpar', clearCart);
-bot.command('cancelar', clearCart);
-
-bot.command('meuspedidos', async (ctx) => {
-  try {
-    const orders = await repository.listByCustomer(identityFor(ctx), 5);
-    if (!orders.length) return ctx.reply('Você ainda não tem pedidos. Veja o /cardapio!');
-    return ctx.reply(['Seus últimos pedidos:', '', ...orders.map((order) => orderService.orderLine(order))].join('\n'));
-  } catch (error) {
-    console.error('Falha ao listar pedidos do cliente:', safeError(error));
-    return ctx.reply('Não consegui consultar seus pedidos agora. Tente de novo em alguns minutos.');
-  }
-});
+bot.command('start', async (ctx) => send(ctx, await conversation.start(identityFor(ctx), nameOf(ctx), TELEGRAM_COMMANDS)));
+bot.command('cardapio', (ctx) => send(ctx, conversation.menu()));
+bot.command('carrinho', async (ctx) => send(ctx, await conversation.cart(identityFor(ctx))));
+bot.command('limpar', async (ctx) => send(ctx, await conversation.clear(identityFor(ctx))));
+bot.command('cancelar', async (ctx) => send(ctx, await conversation.clear(identityFor(ctx))));
+bot.command('meuspedidos', async (ctx) => send(ctx, await conversation.myOrders(identityFor(ctx))));
 
 bot.command('humano', async (ctx) => {
   if (!config.staffIds.length) return ctx.reply('O atendimento humano ainda não está configurado. Tente mais tarde.');
@@ -182,63 +157,31 @@ bot.command('retomar', async (ctx) => {
   return ctx.reply(`Atendimento automático retomado no chat ${chatId}.`);
 });
 
-async function replyPlaced(ctx, result) {
-  if (result.staffError) console.error('Pedido gravado, mas a equipe não foi avisada:', safeError(result.staffError));
-  return ctx.reply(result.reply);
-}
-
 bot.callbackQuery(/^order:confirm:(.+)$/, async (ctx) => {
-  const identity = identityFor(ctx);
-  if (isHandoffActive(await getSession(identity))) return ctx.answerCallbackQuery({ text: 'Seu atendimento está com a equipe.' });
-  try {
-    const result = await orderService.confirm({ identity, confirmationKey: ctx.match[1], customerName: nameOf(ctx) });
-    await ctx.answerCallbackQuery(result.status === 'placed' ? { text: 'Pedido enviado!' } : undefined);
-    if (shouldClearReviewButtons(result.status)) await clearReviewButtons(ctx);
-    return result.status === 'placed' ? replyPlaced(ctx, result) : ctx.reply(result.reply);
-  } catch (error) {
-    console.error('Falha ao registrar pedido:', safeError(error));
-    await ctx.answerCallbackQuery({ text: 'Não foi possível registrar agora.' });
-    return ctx.reply('Tive um problema ao registrar o pedido. Ele não foi confirmado; confira em /meuspedidos antes de tentar de novo.');
-  }
+  const { status, reply } = await conversation.confirm(identityFor(ctx), ctx.match[1], nameOf(ctx));
+  const notice = { placed: { text: 'Pedido enviado!' }, handoff: { text: 'Seu atendimento está com a equipe.' }, error: { text: 'Não foi possível registrar agora.' } }[status];
+  await ctx.answerCallbackQuery(notice);
+  if (status === 'handoff') return undefined;
+  if (shouldClearReviewButtons(status)) await clearReviewButtons(ctx);
+  return send(ctx, reply);
 });
 
 bot.callbackQuery('order:edit', async (ctx) => {
-  const identity = identityFor(ctx);
-  const session = await getSession(identity);
-  await saveSession(identity, { ...session, pendingOrder: null });
+  const reply = await conversation.edit(identityFor(ctx));
   await ctx.answerCallbackQuery();
   await clearReviewButtons(ctx);
-  return ctx.reply('Claro! O que você quer mudar?');
+  return send(ctx, reply);
 });
 
 bot.on('message:text', async (ctx) => {
   const text = ctx.message.text.trim();
   if (text.startsWith('/')) return;
-  const identity = identityFor(ctx);
-  const session = await getSession(identity);
-  if (isHandoffActive(session)) {
+  const result = await conversation.message(identityFor(ctx), nameOf(ctx), text);
+  if (result.handoff) {
     await notifyStaff(`💬 Mensagem durante atendimento humano\nCliente: ${nameOf(ctx)}\nChat ID: ${ctx.chat.id}\nMensagem: ${text}\n\nResponder: /responder ${ctx.chat.id} sua mensagem`).catch((error) => console.error('Falha ao repassar mensagem à equipe:', safeError(error)));
     return;
   }
-  // "Sim" a uma revisão é decidido aqui, pelo mesmo caminho do botão; não passa pela IA.
-  if (orderService.pendingOrder(session)) {
-    try {
-      const result = await orderService.answerTyped({ identity, text, session, customerName: nameOf(ctx) });
-      if (result) return ctx.reply(result);
-    } catch (error) {
-      console.error('Falha ao registrar pedido:', safeError(error));
-      return ctx.reply('Tive um problema ao registrar o pedido. Ele não foi confirmado; confira em /meuspedidos antes de tentar de novo.');
-    }
-  }
-  if (!config.openaiApiKey) return ctx.reply('O assistente está indisponível agora. Use /cardapio ou /humano.');
-  try {
-    const effects = {};
-    const reply = await answerWithAI({ identity, text, customerName: nameOf(ctx), session, runtime, sessions, orderService, repository, effects });
-    return ctx.reply(reply, effects.review ? { reply_markup: reviewKeyboard(effects.review.confirmationKey) } : undefined);
-  } catch (error) {
-    console.error('OpenAI error:', safeError(error));
-    return ctx.reply('Tive uma instabilidade agora. Tente de novo em alguns minutos ou use /humano.');
-  }
+  for (const reply of result.replies) await send(ctx, reply);
 });
 
 bot.catch((error) => console.error('Bot error:', safeError(error)));
@@ -251,12 +194,15 @@ if (process.env.POLLING === 'true') {
   // Falha fechada: sem segredo real, qualquer um poderia forjar atualizações.
   const webhookSecret = validateWebhookSecret(process.env.TELEGRAM_WEBHOOK_SECRET);
   const handleUpdate = createTelegramWebhookHandler(bot, { secret: webhookSecret });
+  const handleInstagram = createInstagramChannelHandler({ conversation, runtime, secret: vitrineSecret });
+  if (!vitrineSecret) console.warn('VITRINE_AGENT_SECRET ausente ou curto: a porta do Instagram recusa tudo.');
   const server = createServer(async (req, res) => {
     if (req.method === 'GET' && req.url === '/') {
       res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
       return res.end('Pedidos chatbot online');
     }
     if (req.method === 'POST' && req.url === webhookPath) return handleUpdate(req, res);
+    if (req.method === 'POST' && req.url === INSTAGRAM_PATH) return handleInstagram(req, res);
     res.writeHead(404);
     return res.end('not found');
   });

@@ -47,7 +47,9 @@ Erros comuns na configuração:
 
 ## Render
 
-Web Service Node, `npm install` e `npm start`. Variáveis: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `TELEGRAM_STAFF_IDS`, `OPENAI_API_KEY`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`. O webhook é registrado sozinho a cada partida, usando `RENDER_EXTERNAL_URL`.
+Web Service Node, `npm install` e `npm start`. Variáveis: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `TELEGRAM_STAFF_IDS`, `OPENAI_API_KEY`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`. O webhook é registrado sozinho a cada partida, usando `PUBLIC_URL` ou `RENDER_EXTERNAL_URL`.
+
+Para atender pelo Instagram (vitrine `robsonlouro/vitrine-instagram`): `VITRINE_AGENT_SECRET` (o mesmo da vitrine, 24+ caracteres) e `VITRINE_URL` (endereço da vitrine, para os avisos de status). A vitrine chama `POST /channels/instagram/messages`; no Instagram, "cardápio", "carrinho", "meus pedidos" e "limpar" valem como comandos.
 
 ## Outro negócio
 
