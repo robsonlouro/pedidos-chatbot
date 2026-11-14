@@ -21,6 +21,6 @@ Use este texto para retomar o projeto com uma IA.
 
 - Código e testes prontos (69 testes).
 - No ar: bot `@mvpcomerciobot`, serviço `pedidos-chatbot` no Render (projeto "MVP Comércio", https://pedidos-chatbot.onrender.com) e Supabase `comercio-chatbot` (antigo `barbearia-chatbot-dev` renomeado; as tabelas da barbearia continuam lá, sem uso).
-- `/start` verificado em 14/11 às 08:23. Pendente: pedido completo no Telegram, incluindo confirmação, aviso à equipe e `/status`.
+- `/start` verificado em 14/11 às 08:23. No primeiro pedido real (08:35), o modelo dobrou o carrinho e escreveu o próprio resumo, sem botões; corrigido com resumo oficial, revisão automática e trava de inclusão repetida (livro 6.4). Pendente: depois do deploy dessa correção, pedido completo no Telegram com confirmação, aviso à equipe e `/status`.
 - O exemplo está aberto 24 horas (`00:00` às `00:00`) só para testes: ajustar o horário real antes de produção.
 - Depois: CI pelo site do GitHub; seletor de agentes; Instagram.

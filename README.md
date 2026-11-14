@@ -8,7 +8,7 @@ Projeto irmão do `barbearia-chatbot` (agente de agendamento), com a mesma base:
 
 1. `/start` ou qualquer mensagem: "uma grande meia calabresa meia margherita e uma coca".
 2. A IA monta o carrinho com as ferramentas (`adicionar_pizza`, `adicionar_item`, `definir_entrega`, `definir_pagamento`...). Preços e totais são calculados pelo código, em centavos.
-3. `revisar_pedido` mostra o resumo com os botões **Confirmar pedido** e **Alterar**.
+3. Com o pedido completo, o bot mostra o resumo oficial, calculado pelo código (nunca o texto da IA), com os botões **Confirmar pedido** e **Alterar**. Se a IA esquecer de chamar `revisar_pedido`, o código revisa sozinho.
 4. O pedido só é gravado quando o cliente toca em **Confirmar pedido** ou responde "sim" à revisão. Essa decisão é do código, antes da IA; nenhuma ferramenta da IA grava pedidos.
 5. A equipe recebe o pedido no Telegram e muda o status; o cliente é avisado a cada mudança.
 

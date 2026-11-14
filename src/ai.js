@@ -12,6 +12,11 @@ import { STATUS_LABELS } from './order-service.js';
 export const TOOL_FAILURE_MESSAGE = 'Falha técnica. Peça desculpas e peça para a pessoa tentar de novo em alguns minutos. Não diga "um momento" nem que vai tentar de novo: você só volta a falar quando a pessoa escrever.';
 export const REVIEW_MESSAGE = 'Nada foi pedido ainda. Mostre este resumo e pergunte se a pessoa confirma. A mensagem vai com os botões "Confirmar pedido" e "Alterar"; ela também pode responder "sim" por escrito. Não diga que o pedido foi feito, enviado ou confirmado.';
 
+// Rodapé do resumo oficial. O texto do modelo não acompanha os botões: na primeira
+// conversa real (14/11/2026) ele escreveu um resumo com 1 pizza enquanto o carrinho tinha 2.
+export const REVIEW_FOOTER = 'Confere? Toque em "Confirmar pedido" ou responda "sim". Para mudar algo, toque em "Alterar" ou me diga o que trocar.';
+export const DUPLICATE_MESSAGE = 'Este item já foi adicionado nesta mesma mensagem; nada mudou. Não adicione de novo. Se a pessoa quiser mais de um, use alterar_quantidade.';
+
 // Um pedido completo numa mensagem pede até 5 ferramentas em sequência; sobra folga.
 const MAX_ROUNDS = 8;
 
@@ -76,10 +81,27 @@ async function updateCart(business, sessions, identity, change) {
 }
 
 const CART_TOOLS = new Set(['adicionar_pizza', 'adicionar_item', 'alterar_quantidade', 'definir_entrega', 'definir_pagamento']);
+const ADD_TOOLS = new Set(['adicionar_pizza', 'adicionar_item']);
 
-async function executeTool(name, args, { identity, runtime: business, sessions, orderService, repository, effects }) {
-  // Mudar o carrinho depois de revisar, no mesmo turno, tira os botões da revisão antiga.
-  if (CART_TOOLS.has(name)) delete effects.review;
+async function executeTool(name, args, context) {
+  const { identity, sessions, effects } = context;
+  // O modelo às vezes repete a mesma inclusão na mesma mensagem e dobra o carrinho.
+  const addKey = ADD_TOOLS.has(name) ? `${name}:${JSON.stringify(args)}` : null;
+  if (addKey && effects.added?.has(addKey)) {
+    const cart = normalizeCart((await sessions.getSession(identity)).cart);
+    return { ok: true, duplicate: true, message: DUPLICATE_MESSAGE, carrinho: cartSummary(context.runtime, cart) };
+  }
+  const result = await runTool(name, args, context);
+  if (CART_TOOLS.has(name) && result.ok) {
+    // Mudar o carrinho depois de revisar, no mesmo turno, tira os botões da revisão antiga.
+    delete effects.review;
+    effects.cartChanged = true;
+    if (addKey) (effects.added ||= new Set()).add(addKey);
+  }
+  return result;
+}
+
+async function runTool(name, args, { identity, runtime: business, sessions, orderService, repository, effects }) {
   switch (name) {
     case 'ver_cardapio':
       return { ok: true, cardapio: menuText(business, args.categoria) };
@@ -101,7 +123,8 @@ async function executeTool(name, args, { identity, runtime: business, sessions, 
     case 'revisar_pedido': {
       const review = await orderService.review(identity);
       if (!review.ok) return { ok: false, falta: review.missing, message: 'Explique o que falta e ajude a completar. Nada foi pedido.' };
-      effects.review = { confirmationKey: review.confirmationKey };
+      effects.review = { confirmationKey: review.confirmationKey, summary: review.summary };
+      effects.cartChanged = false;
       return { ok: true, resumo: review.summary, message: REVIEW_MESSAGE };
     }
     case 'consultar_meus_pedidos': {
@@ -141,6 +164,8 @@ Regras do sistema:
 - Use as ferramentas para mexer no carrinho; nunca calcule preços ou totais de cabeça.
 - Antes de fechar, chame revisar_pedido. Ela não faz o pedido: o pedido só é registrado quando a pessoa toca em "Confirmar pedido" ou responde "sim" à revisão, e quem responde nesse momento é o sistema, não você.
 - Nunca diga que o pedido foi feito, enviado à cozinha ou confirmado.
+- Não escreva você mesmo o resumo do pedido nem pergunte se a pessoa confirma: depois de revisar_pedido, o sistema mostra o resumo oficial com os botões.
+- Não repita uma ferramenta que já deu ok nesta mensagem; cada chamada de adicionar soma itens ao carrinho.
 - Se a pessoa mudar algo depois da revisão, ajuste o carrinho e revise de novo.
 - Você só fala quando a pessoa escreve: nunca diga "um momento" ou "vou verificar"; se uma ferramenta falhar, peça desculpas e peça para tentar de novo em alguns minutos.
 - Para falar com uma pessoa da equipe, oriente a enviar /humano.
@@ -156,6 +181,16 @@ export async function answerWithAI({ identity, text, customerName, session, runt
   const tools = createTools(business);
   const messages = [{ role: 'system', content: systemPrompt(business, session, now) }, ...history, { role: 'user', content: text }];
 
+  // Com o pedido completo, a resposta é o resumo oficial, calculado pelo código, e os botões
+  // confirmam exatamente o que foi mostrado. Se o carrinho mudou e o modelo não revisou, o código revisa.
+  async function finalReply(modelReply) {
+    if (effects.cartChanged && !effects.review) {
+      const review = await orderService.review(identity);
+      if (review.ok) effects.review = { confirmationKey: review.confirmationKey, summary: review.summary };
+    }
+    return effects.review ? `${effects.review.summary}\n\n${REVIEW_FOOTER}` : modelReply;
+  }
+
   async function saveTurn(reply) {
     const latest = await sessions.getSession(identity);
     await sessions.saveSession(identity, { ...latest, customerName: customerName || latest.customerName, history: appendTurn(history, { user: text, assistant: reply }) });
@@ -166,7 +201,7 @@ export async function answerWithAI({ identity, text, customerName, session, runt
     const message = response.choices[0].message;
     messages.push(message);
     if (!message.tool_calls?.length) {
-      const reply = plainText(message.content) || 'O que você gostaria de pedir?';
+      const reply = await finalReply(plainText(message.content) || 'O que você gostaria de pedir?');
       await saveTurn(reply);
       return reply;
     }
@@ -180,6 +215,8 @@ export async function answerWithAI({ identity, text, customerName, session, runt
         console.error(`Falha na ferramenta ${call.function.name}:`, safeError(error));
         result = { ok: false, systemFailure: true, message: TOOL_FAILURE_MESSAGE };
       }
+      // Só nome e resultado; sem argumentos, que podem ter endereço.
+      console.log(`Ferramenta ${call.function.name}: ${result.duplicate ? 'repetida, ignorada' : result.ok ? 'ok' : `falhou (${result.falta ? 'falta: ' + result.falta.length + ' item(ns)' : result.message})`}`);
       messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(result) });
     }
   }

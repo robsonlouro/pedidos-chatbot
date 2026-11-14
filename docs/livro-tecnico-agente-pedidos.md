@@ -21,7 +21,7 @@ Um agente de vendas por chat que recebe pedidos de um negócio (exemplo: pizzari
 | `src/cart.js` | Funções puras do carrinho: adicionar pizza ou item, mudar quantidade, entrega/retirada, pagamento, total, o que falta para fechar, resumo e impressão digital. |
 | `src/order-service.js` | Revisão, confirmação (botão ou texto), gravação idempotente, aviso à equipe, mudança de status e aviso ao cliente. |
 | `src/order-repository.js` | Pedidos no Supabase (`orders`) ou em memória. |
-| `src/ai.js` | Ferramentas, prompt e laço do modelo (até 8 rodadas, porque um pedido completo numa mensagem pede até 5 ferramentas em sequência). |
+| `src/ai.js` | Ferramentas, prompt e laço do modelo (até 8 rodadas, porque um pedido completo numa mensagem pede até 5 ferramentas em sequência). Com o pedido completo, a resposta é o resumo oficial do código, com revisão automática se o modelo não revisou; inclusões repetidas na mesma mensagem são ignoradas. |
 | `src/index.js` | Telegram: comandos do cliente e da equipe, botões, atendimento humano e servidor do webhook. |
 | Herdados sem mudança | `identity.js`, `conversation-history.js`, `plain-text.js`, `handoff*.js`, `supabase-session-store.js`, `webhook-security.js`, `log-safety.js`. |
 
@@ -56,3 +56,17 @@ Achado durante os testes: com o limite de 5 rodadas do agente de agendamento, um
 ### 6.3 Aberto 24 horas para testes (14/11/2026)
 
 A pedido da pessoa usuária, o exemplo passou a funcionar da meia-noite à meia-noite (`00:00` às `00:00`), para testar a qualquer hora; o horário real entra quando for para produção. Abertura igual ao fechamento, antes rejeitada na validação, agora significa aberto 24 horas (`closedWeekdays` continua valendo). Os testes de carrinho e de pedidos fixam o próprio horário (11:00–23:30), para não depender do arquivo de exemplo.
+
+### 6.4 Resumo oficial e itens repetidos (14/11/2026)
+
+Primeiro pedido real no Telegram: "grande meia calabresa meia margherita e uma coca 2 litros, entrega na Rua das Acácias, 45, pix". O bot respondeu "Parece que houve um erro ao adicionar os itens", mostrou um resumo com 1 pizza e 1 coca (R$ 76,00) e perguntou se a pessoa confirmava, mas sem botões. No banco, o carrinho tinha 2 pizzas e 2 cocas, e não havia revisão pendente: o modelo repetiu as inclusões, nunca chamou `revisar_pedido` e escreveu o resumo por conta própria. Nada errado podia ser confirmado (sem revisão não há botão, e um "sim" sem revisão vai para a IA), mas o cliente via um pedido diferente do carrinho.
+
+Correções em `ai.js`:
+
+1. **Resumo oficial.** Quando há revisão, a resposta ao cliente é o resumo calculado pelo código (`cartSummary`) mais um rodapé fixo; o texto do modelo é descartado. Os botões confirmam exatamente o que foi mostrado.
+2. **Revisão automática.** Se o carrinho mudou no turno e o modelo não revisou, o código chama `orderService.review` no fim do turno. Com o pedido completo, saem o resumo e os botões; se falta algo, fica a resposta do modelo, sem botões.
+3. **Inclusão repetida.** A mesma chamada de `adicionar_pizza` ou `adicionar_item`, com os mesmos argumentos, na mesma mensagem, é ignorada e devolve `duplicate: true`. Para mais de uma unidade, o modelo usa `quantidade` ou `alterar_quantidade`.
+4. **Log por ferramenta.** Cada chamada registra nome e resultado (`ok`, `falhou (...)` ou `repetida, ignorada`), sem os argumentos, que podem ter endereço.
+5. **Prompt.** O modelo não escreve o resumo nem pergunta se a pessoa confirma, e não repete ferramenta que já deu ok.
+
+Testes: o incidente foi reproduzido com um modelo roteirizado, mais o caso de carrinho incompleto (sem botões). As quatro proteções foram removidas uma a uma, e cada remoção derrubou ao menos um teste. 72 testes.
