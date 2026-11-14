@@ -13,6 +13,7 @@ import { parseReplyCommand, parseResumeCommand } from './handoff.js';
 import { createHandoffService, isHandoffActive } from './handoff-service.js';
 import { validateWebhookSecret, ignoreRepeatedUpdates, createTelegramWebhookHandler, catchHandlerErrors } from './webhook-security.js';
 import { safeError } from './log-safety.js';
+import { clearReviewButtons, shouldClearReviewButtons } from './review-buttons.js';
 
 const bot = new Bot(config.telegramToken);
 // Antes de tudo: erro em handler vira log seguro e aviso ao cliente; reentregas não repetem ações.
@@ -181,6 +182,7 @@ bot.callbackQuery(/^order:confirm:(.+)$/, async (ctx) => {
   try {
     const result = await orderService.confirm({ identity, confirmationKey: ctx.match[1], customerName: nameOf(ctx) });
     await ctx.answerCallbackQuery(result.status === 'placed' ? { text: 'Pedido enviado!' } : undefined);
+    if (shouldClearReviewButtons(result.status)) await clearReviewButtons(ctx);
     return result.status === 'placed' ? replyPlaced(ctx, result) : ctx.reply(result.reply);
   } catch (error) {
     console.error('Falha ao registrar pedido:', safeError(error));
@@ -194,6 +196,7 @@ bot.callbackQuery('order:edit', async (ctx) => {
   const session = await getSession(identity);
   await saveSession(identity, { ...session, pendingOrder: null });
   await ctx.answerCallbackQuery();
+  await clearReviewButtons(ctx);
   return ctx.reply('Claro! O que você quer mudar?');
 });
 
