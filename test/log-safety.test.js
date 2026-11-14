@@ -44,6 +44,23 @@ test('does not log the customer message carried by a BotError', () => {
   assert.match(logged, /403/);
 });
 
+test('network errors never log the bot token from the Telegram URL (incident of 14/11/2026)', () => {
+  const token = '123456789:AAFicticioTokenDeTeste_0123456789-abc';
+  const url = `https://api.telegram.org/bot${token}/setWebhook`;
+  const fetchError = Object.assign(new Error(`request to ${url} failed, reason: `), { name: 'FetchError', code: 'ETIMEDOUT', type: 'system' });
+  const httpError = Object.assign(new Error("Network request for 'setWebhook' failed!"), { name: 'HttpError', error: fetchError });
+  const logged = inspect(safeError(httpError), { depth: 6 });
+
+  assert.doesNotMatch(logged, /AAFicticioTokenDeTeste/);
+  assert.match(logged, /bot<token>\/setWebhook/);
+  assert.match(logged, /ETIMEDOUT/);
+
+  const viaCause = inspect(safeError(new Error('falhou', { cause: fetchError })), { depth: 6 });
+  assert.doesNotMatch(viaCause, /AAFicticioTokenDeTeste/);
+  assert.match(viaCause, /ETIMEDOUT/, 'o motivo da falha continua no log');
+  assert.equal(safeError(`erro em ${url}`).message, 'erro em https://api.telegram.org/bot<token>/setWebhook');
+});
+
 test('summarizes plain errors and non-error values', () => {
   assert.equal(safeError(new Error('agenda indisponível')).message, 'agenda indisponível');
   assert.deepEqual(safeError('falhou'), { message: 'falhou' });

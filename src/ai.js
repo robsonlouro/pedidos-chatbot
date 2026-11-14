@@ -1,7 +1,7 @@
 import OpenAI from 'openai';
 import { DateTime } from 'luxon';
 import { config } from './config.js';
-import { addItem, addPizza, cartSummary, normalizeCart, setFulfillment, setPayment, setQuantity } from './cart.js';
+import { addItem, addPizza, cartFingerprint, cartSummary, normalizeCart, setFulfillment, setPayment, setQuantity } from './cart.js';
 import { appendTurn, sanitizeHistory } from './conversation-history.js';
 import { safeError } from './log-safety.js';
 import { plainText } from './plain-text.js';
@@ -11,6 +11,11 @@ import { STATUS_LABELS } from './order-service.js';
 // uma mensagem que nunca chega (lição do agente de agendamento, 12/11/2026).
 export const TOOL_FAILURE_MESSAGE = 'Falha técnica. Peça desculpas e peça para a pessoa tentar de novo em alguns minutos. Não diga "um momento" nem que vai tentar de novo: você só volta a falar quando a pessoa escrever.';
 export const REVIEW_MESSAGE = 'Nada foi pedido ainda. Mostre este resumo e pergunte se a pessoa confirma. A mensagem vai com os botões "Confirmar pedido" e "Alterar"; ela também pode responder "sim" por escrito. Não diga que o pedido foi feito, enviado ou confirmado.';
+
+// Texto do modelo pedindo confirmação. Sem revisão não há botões nem "sim" válido, então esse
+// texto nunca chega ao cliente: o código revisa ou diz o que falta (incidente de 14/11, 11:27).
+const ASKS_CONFIRMATION = /confirmar (o )?pedido|responda\s+"?sim|confere\?|(posso|deseja|quer|pode) confirmar|confirma o pedido/i;
+export const MISSING_PREFIX = 'Ainda falta para fechar o pedido:';
 
 // Rodapé do resumo oficial. O texto do modelo não acompanha os botões: na primeira
 // conversa real (14/11/2026) ele escreveu um resumo com 1 pizza enquanto o carrinho tinha 2.
@@ -53,7 +58,7 @@ export function createTools(runtime) {
     }, ['tipo']),
     fn('definir_pagamento', 'Define a forma de pagamento.', {
       forma: { type: 'string', enum: runtime.payment.methods },
-      troco_para: { type: 'number', description: 'Só para dinheiro: valor da nota para o troco, em reais.' },
+      troco_para: { type: 'number', description: 'Só para dinheiro: valor da nota para o troco, em reais. Omita (ou use 0) se a pessoa não precisa de troco.' },
     }, ['forma']),
     fn('revisar_pedido', 'Valida o carrinho e prepara o resumo para o cliente confirmar. Não faz o pedido.'),
     fn('consultar_meus_pedidos', 'Lista os últimos pedidos do cliente com o status.'),
@@ -165,6 +170,7 @@ Regras do sistema:
 - Antes de fechar, chame revisar_pedido. Ela não faz o pedido: o pedido só é registrado quando a pessoa toca em "Confirmar pedido" ou responde "sim" à revisão, e quem responde nesse momento é o sistema, não você.
 - Nunca diga que o pedido foi feito, enviado à cozinha ou confirmado.
 - Não escreva você mesmo o resumo do pedido nem pergunte se a pessoa confirma: depois de revisar_pedido, o sistema mostra o resumo oficial com os botões.
+- Só diga que algo mudou no pedido (itens, entrega, pagamento) depois que a ferramenta correspondente der ok nesta mensagem.
 - Não repita uma ferramenta que já deu ok nesta mensagem; cada chamada de adicionar soma itens ao carrinho.
 - Se a pessoa mudar algo depois da revisão, ajuste o carrinho e revise de novo.
 - Você só fala quando a pessoa escreve: nunca diga "um momento" ou "vou verificar"; se uma ferramenta falhar, peça desculpas e peça para tentar de novo em alguns minutos.
@@ -184,11 +190,27 @@ export async function answerWithAI({ identity, text, customerName, session, runt
   // Com o pedido completo, a resposta é o resumo oficial, calculado pelo código, e os botões
   // confirmam exatamente o que foi mostrado. Se o carrinho mudou e o modelo não revisou, o código revisa.
   async function finalReply(modelReply) {
-    if (effects.cartChanged && !effects.review) {
+    const asksConfirmation = ASKS_CONFIRMATION.test(modelReply);
+    let missing = null;
+    if (asksConfirmation && !effects.cartChanged && !effects.review) {
+      // Revisão de uma mensagem anterior ainda válida: mostra de novo com a mesma chave,
+      // para os botões antigos continuarem valendo.
+      const latest = await sessions.getSession(identity);
+      const cart = normalizeCart(latest.cart);
+      const pending = latest.pendingOrder;
+      if (pending?.confirmationKey && pending.fingerprint === cartFingerprint(cart)) {
+        effects.review = { confirmationKey: pending.confirmationKey, summary: cartSummary(business, cart) };
+      }
+    }
+    if ((effects.cartChanged || asksConfirmation) && !effects.review) {
       const review = await orderService.review(identity);
       if (review.ok) effects.review = { confirmationKey: review.confirmationKey, summary: review.summary };
+      else missing = review.missing;
     }
-    return effects.review ? `${effects.review.summary}\n\n${REVIEW_FOOTER}` : modelReply;
+    if (effects.review) return `${effects.review.summary}\n\n${REVIEW_FOOTER}`;
+    // O modelo pediu confirmação de um pedido que ainda não fecha: diz o que falta, sem botões.
+    if (asksConfirmation && missing?.length) return `${MISSING_PREFIX}\n- ${missing.join('\n- ')}`;
+    return modelReply;
   }
 
   async function saveTurn(reply) {
