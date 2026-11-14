@@ -110,8 +110,9 @@ export function setPayment(runtime, value, { method, changeFor } = {}) {
   const payment = { method: chosen };
   if (chosen === 'dinheiro' && changeFor !== undefined && changeFor !== null && changeFor !== '') {
     const reais = Number(String(changeFor).replace(',', '.'));
-    if (!Number.isFinite(reais) || reais <= 0) return fail('Informe o valor para troco em reais, por exemplo 100.');
-    payment.changeForCents = Math.round(reais * 100);
+    if (!Number.isFinite(reais) || reais < 0) return fail('Informe o valor para troco em reais, por exemplo 100.');
+    // 0 vale como "sem troco" (valor exato), igual a não informar.
+    if (reais > 0) payment.changeForCents = Math.round(reais * 100);
   }
   return { ok: true, cart: { ...cart, payment } };
 }

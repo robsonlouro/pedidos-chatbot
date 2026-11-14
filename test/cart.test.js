@@ -71,6 +71,9 @@ test('delivery needs a real address; payment accepts aliases and change', () => 
   assert.match(setFulfillment(runtime, emptyCart(), { type: 'drone' }).error, /entrega ou retirada/);
   assert.deepEqual(ok(setPayment(runtime, emptyCart(), { method: 'débito' })).payment, { method: 'cartao' });
   assert.deepEqual(ok(setPayment(runtime, emptyCart(), { method: 'dinheiro', changeFor: '100,50' })).payment, { method: 'dinheiro', changeForCents: 10050 });
+  // "Sem troco": o modelo manda 0 (incidente de 14/11/2026, 11:27).
+  assert.deepEqual(ok(setPayment(runtime, emptyCart(), { method: 'dinheiro', changeFor: 0 })).payment, { method: 'dinheiro' });
+  assert.match(setPayment(runtime, emptyCart(), { method: 'dinheiro', changeFor: -5 }).error, /troco/);
   assert.match(setPayment(runtime, emptyCart(), { method: 'bitcoin' }).error, /indisponível/);
 });
 

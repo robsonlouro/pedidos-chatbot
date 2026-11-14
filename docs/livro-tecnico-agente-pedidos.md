@@ -88,3 +88,18 @@ Observação: os botões continuam visíveis depois da confirmação (tocar de n
 
 1. **Botões.** Depois de um toque em "Confirmar pedido" que grava o pedido, ou que encontra a revisão já usada, antiga ou com o carrinho incompleto, o bot tira os botões da mensagem (`editMessageReplyMarkup`). "Alterar" também tira. Os botões ficam se o pedido ainda está sendo registrado (`busy`) ou se a gravação falhou, para a pessoa poder tentar de novo. Uma falha ao editar a mensagem (mensagem antiga demais, já sem botões) só vai para o log e não muda a resposta. Quando a pessoa confirma digitando "sim", a mensagem com os botões não é editada (o bot não guarda o ID dela); um toque posterior responde "Não há pedido aguardando confirmação" e aí os botões somem. 4 testes novos, 76 no total.
 2. **CI.** `.github/workflows/test.yml` roda `node --check src/index.js` e `npm test` em Node 22 e 24, a cada push no `main` e a cada PR. Como o token do `gh` não tem o escopo `workflow`, o arquivo foi criado pelo site do GitHub, num PR próprio.
+
+### 6.7 Teste dos botões: troco, confirmação inventada e token no log (14/11/2026)
+
+Com a versão d858e5b no ar, o pedido "uma pizza média de calabresa, retirada, pago em dinheiro sem troco" mostrou três problemas:
+
+1. **Troco.** O modelo mandou `troco_para: 0`, e `setPayment` recusou ("Informe o valor para troco"). Agora 0 vale como "sem troco", igual a não informar; valor negativo continua recusado.
+2. **Confirmação sem revisão.** Na mensagem seguinte ("não preciso de troco"), o modelo não chamou nenhuma ferramenta. Escreveu "Pagamento: Dinheiro (valor exato)" e "Toque em Confirmar pedido", mas o pagamento não estava no carrinho e não havia revisão nem botões. Nada errado podia ser gravado, mas o cliente via um pedido que não existia. Agora, quando o texto do modelo pede confirmação (`ASKS_CONFIRMATION` em `ai.js`), o código decide:
+   - revisão anterior ainda válida (mesmo carrinho): mostra de novo o resumo oficial com a mesma chave, e os botões antigos continuam valendo;
+   - carrinho completo sem revisão: revisa e mostra o resumo oficial com botões;
+   - carrinho incompleto: troca o texto por "Ainda falta para fechar o pedido:" e a lista do que falta, sem botões.
+
+   O prompt ganhou a regra de só dizer que algo mudou depois que a ferramenta der ok.
+3. **Token do bot no log.** No deploy, o `setWebhook` deu `ETIMEDOUT` (a rede oscilou; o webhook anterior continuou valendo). O `FetchError` traz a URL da chamada, e a URL da API do Telegram contém o token do bot. `safeError` copiava `message` e `stack` sem filtro, e o token apareceu no log do Render. Agora todo texto registrado passa por `redactSecrets`, que troca `bot<números>:<token>` por `bot<token>`; `safeError` também segue `cause`, além de `error`. **O token exposto precisa ser trocado no BotFather** e atualizado no Render. O `barbearia-chatbot` tem o mesmo `safeError` e recebe a mesma correção.
+
+Testes: 8 novos (82 no total), incluindo a repetição do incidente. As seis proteções novas foram retiradas uma a uma, e cada retirada derrubou ao menos um teste.
