@@ -70,3 +70,15 @@ Correções em `ai.js`:
 5. **Prompt.** O modelo não escreve o resumo nem pergunta se a pessoa confirma, e não repete ferramenta que já deu ok.
 
 Testes: o incidente foi reproduzido com um modelo roteirizado, mais o caso de carrinho incompleto (sem botões). As quatro proteções foram removidas uma a uma, e cada remoção derrubou ao menos um teste. 72 testes.
+
+### 6.5 Teste de ponta a ponta (14/11/2026)
+
+Com a versão d07ff1e no ar, pelo Telegram Web, como cliente e equipe ao mesmo tempo (o ID da pessoa usuária está em `TELEGRAM_STAFF_IDS`):
+
+1. `/limpar` e a mesma mensagem do incidente: o bot respondeu com o resumo oficial (1 pizza grande meia calabresa / meia margherita, R$ 54,00; 1 Coca-Cola 2 L, R$ 14,00; taxa R$ 8,00; total R$ 76,00) e os botões.
+2. "Confirmar pedido": pedido #1 gravado, com a chave Pix e as instruções; o aviso "Novo pedido #1" chegou para a equipe.
+3. Segundo toque no mesmo botão: "Não há pedido aguardando confirmação", sem pedido duplicado.
+4. `/status 1 preparo`: o cliente recebeu "Seu pedido #1 está em preparo!" e a equipe, "Cliente avisado".
+5. `/meuspedidos`: "#1 · Em preparo · R$ 76,00".
+
+Observação: os botões continuam visíveis depois da confirmação (tocar de novo não faz nada). Removê-los da mensagem é uma melhoria de interface pendente.
