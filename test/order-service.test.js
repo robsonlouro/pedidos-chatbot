@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DateTime } from 'luxon';
-import { defaultBusinessRuntime as runtime } from '../src/business.js';
+import { createBusinessRuntime, defaultBusinessRuntime } from '../src/business.js';
+
+// Horário fixo nos testes: o arquivo de exemplo pode estar 24 horas aberto para demonstração.
+const runtime = createBusinessRuntime({ ...defaultBusinessRuntime.business, hours: { openingTime: '11:00', closingTime: '23:30', closedWeekdays: [] } });
 import { addItem, addPizza, emptyCart, setFulfillment, setPayment, setQuantity } from '../src/cart.js';
 import { businessIdentity } from '../src/identity.js';
 import { createMemoryOrderRepository } from '../src/order-repository.js';

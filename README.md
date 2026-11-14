@@ -22,7 +22,7 @@ Comandos da equipe (IDs em `TELEGRAM_STAFF_IDS`): `/pedidos` (em aberto), `/stat
 - **Entrega ou retirada:** entrega soma a taxa fixa e exige endereço; retirada não tem taxa.
 - **Pedido mínimo:** sobre o subtotal, sem a taxa.
 - **Pagamento:** dinheiro (com troco) ou cartão na entrega/retirada, ou Pix com a chave enviada depois da confirmação.
-- **Horário:** fora do horário, o bot conversa, mas não fecha pedidos. Horários que passam da meia-noite são aceitos.
+- **Horário:** fora do horário, o bot conversa, mas não fecha pedidos. Horários que passam da meia-noite são aceitos, e abertura igual ao fechamento (ex.: `00:00` às `00:00`) significa aberto 24 horas. O exemplo está 24 horas aberto para testes; ajuste antes de usar com clientes.
 - **Confirmação segura:** a confirmação vale só para o carrinho revisado. Qualquer mudança derruba a revisão; botões antigos não confirmam revisões novas; toques duplos e retentativas não duplicam o pedido (chave idempotente única no banco).
 
 ## Executar

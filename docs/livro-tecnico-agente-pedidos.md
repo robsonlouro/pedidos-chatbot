@@ -51,4 +51,8 @@ Achado durante os testes: com o limite de 5 rodadas do agente de agendamento, um
   1. `Invalid path specified in request URL`: `SUPABASE_URL` com caminho a mais.
   2. `permission denied for table conversation_sessions`: a chave no Render era a pública. A consulta a `pg_class.relacl` mostrou `service_role` com acesso total e `anon` sem acesso, o que isolou a causa.
   3. Por precaução, `schema.sql` agora termina com `grant` explícito para `service_role`, porque projetos novos do Supabase podem não liberar as tabelas para a API.
-- Fora do horário (11:00–23:30), o bot responde e avisa que está fechado; a IA nem monta o carrinho. O teste do pedido completo precisa ser feito dentro do horário.
+- Fora do horário (11:00–23:30), o bot responde e avisa que está fechado; a IA nem monta o carrinho.
+
+### 6.3 Aberto 24 horas para testes (14/11/2026)
+
+A pedido da pessoa usuária, o exemplo passou a funcionar da meia-noite à meia-noite (`00:00` às `00:00`), para testar a qualquer hora; o horário real entra quando for para produção. Abertura igual ao fechamento, antes rejeitada na validação, agora significa aberto 24 horas (`closedWeekdays` continua valendo). Os testes de carrinho e de pedidos fixam o próprio horário (11:00–23:30), para não depender do arquivo de exemplo.

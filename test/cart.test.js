@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DateTime } from 'luxon';
-import { createBusinessRuntime, defaultBusinessRuntime as runtime, validateBusinessConfig } from '../src/business.js';
+import { createBusinessRuntime, defaultBusinessRuntime, validateBusinessConfig } from '../src/business.js';
+
+// Horário fixo nos testes: o arquivo de exemplo pode estar 24 horas aberto para demonstração.
+const runtime = createBusinessRuntime({ ...defaultBusinessRuntime.business, hours: { openingTime: '11:00', closingTime: '23:30', closedWeekdays: [] } });
 import { addItem, addPizza, cartFingerprint, cartSummary, emptyCart, missingForCheckout, priceCart, removeLine, setFulfillment, setPayment, setQuantity } from '../src/cart.js';
 
 const openNow = DateTime.fromISO('2026-11-13T20:00', { zone: 'America/Sao_Paulo' });
@@ -96,6 +99,15 @@ test('opening hours that cross midnight', () => {
   assert.equal(at('2026-11-14T01:00'), false);
   assert.equal(at('2026-11-16T19:00'), false, 'segunda fechado');
   assert.equal(at('2026-11-17T00:30'), false, 'madrugada de terça é o turno de segunda');
+});
+
+test('equal opening and closing times mean open 24 hours', () => {
+  const allDay = createBusinessRuntime({ ...runtime.business, hours: { openingTime: '00:00', closingTime: '00:00', closedWeekdays: [1] } });
+  const at = (iso) => allDay.isOpen(DateTime.fromISO(iso, { zone: 'America/Sao_Paulo' }));
+  assert.equal(at('2026-11-14T00:00'), true, 'meia-noite');
+  assert.equal(at('2026-11-14T08:23'), true, 'manhã');
+  assert.equal(at('2026-11-14T23:59'), true, 'fim do dia');
+  assert.equal(at('2026-11-16T12:00'), false, 'segunda fechado');
 });
 
 test('the fingerprint changes with any cart change', () => {

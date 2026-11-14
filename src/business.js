@@ -33,8 +33,6 @@ export function validateBusinessConfig(value) {
   const hours = value.hours;
   if (!isRecord(hours) || !TIME.test(hours.openingTime || '') || !TIME.test(hours.closingTime || '')) {
     issues.push('hours.openingTime e hours.closingTime devem usar HH:mm.');
-  } else if (hours.openingTime === hours.closingTime) {
-    issues.push('hours.closingTime deve ser diferente de hours.openingTime.');
   }
   if (!Array.isArray(hours?.closedWeekdays) || hours.closedWeekdays.some((day) => !Number.isInteger(day) || day < 1 || day > 7)) {
     issues.push('hours.closedWeekdays deve conter dias da semana entre 1 (segunda) e 7 (domingo).');
@@ -131,11 +129,13 @@ export function createBusinessRuntime(definition) {
   }
 
   // Aceita horário que atravessa a meia-noite (ex.: 18:00 às 01:00).
+  // Abertura igual ao fechamento (ex.: 00:00 às 00:00) significa aberto 24 horas.
   function isOpen(now = DateTime.now()) {
     const local = now.setZone(business.timezone);
     const minute = local.hour * 60 + local.minute;
     const open = minutesOf(hours.openingTime);
     const close = minutesOf(hours.closingTime);
+    if (open === close) return !hours.closedWeekdays.includes(local.weekday);
     if (open < close) return !hours.closedWeekdays.includes(local.weekday) && minute >= open && minute < close;
     if (minute >= open) return !hours.closedWeekdays.includes(local.weekday);
     const yesterday = local.minus({ days: 1 }).weekday;
