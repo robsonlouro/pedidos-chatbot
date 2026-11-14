@@ -15,6 +15,7 @@ import { safeError } from './log-safety.js';
 import { clearReviewButtons, shouldClearReviewButtons } from './review-buttons.js';
 import { refreshDeliveryZones } from './delivery-zones-repository.js';
 import { createConversation } from './conversation.js';
+import { withIdleExpiry } from './session-expiry.js';
 import { INSTAGRAM_PATH, createInstagramChannelHandler, createVitrineSender } from './instagram-channel.js';
 
 const bot = new Bot(config.telegramToken);
@@ -22,7 +23,8 @@ const bot = new Bot(config.telegramToken);
 bot.use(catchHandlerErrors());
 bot.use(ignoreRepeatedUpdates());
 
-const sessions = { getSession, saveSession, clearSession };
+// Conversa parada há mais de 3 horas recomeça sem o carrinho e o histórico antigos.
+const sessions = withIdleExpiry({ getSession, saveSession, clearSession });
 const repository = supabase ? createSupabaseOrderRepository(supabase) : createMemoryOrderRepository();
 if (!supabase) console.warn('Supabase não configurado: pedidos ficam só na memória e somem ao reiniciar.');
 if (!config.staffIds.length) console.warn('TELEGRAM_STAFF_IDS vazio: ninguém recebe os pedidos novos.');
@@ -66,7 +68,7 @@ const orderService = createOrderService({
 });
 
 const handoffService = createHandoffService({
-  getSession,
+  getSession: sessions.getSession,
   saveSession,
   notifyAdmins: (message) => notifyStaff(message).catch(() => 0),
   sendMessage: (chatId, message) => bot.api.sendMessage(chatId, message),
