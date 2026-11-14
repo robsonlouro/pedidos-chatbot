@@ -134,3 +134,12 @@ A pessoa usuária quer uma conta do Instagram que apresente os dois agentes (rep
 - **Avisos de status:** pedido feito pelo Instagram recebe o aviso pela vitrine (`VITRINE_URL/send`). O Instagram só entrega até 24 horas depois da última mensagem do cliente; fora disso, a equipe vê "Não consegui avisar o cliente".
 
 Testes: 12 novos (108 no total). Oito proteções foram retiradas uma a uma, e cada retirada derrubou ao menos um teste. Nessa checagem, a porta travava (sem responder) quando o segredo não estava configurado e a comparação lançava erro; agora todo erro inesperado vira 500, e a vitrine nunca fica esperando.
+
+### 6.10 Teste dos bairros e conversa antiga reaproveitada (14/11/2026)
+
+- **Teste dos bairros (14:40, Telegram):** Morro da Nova Cintra cobrou R$ 9 (total R$ 61) com os botões; "Alterar" tirou os botões; Guarujá foi recusado por estar fora da área.
+- **Problema (depois do deploy do PR #9, Telegram):** a pessoa usuária voltou ao bot sem `/start`, pediu uma média de Chocolate com Morango, uma Coca e "entrega no Boqueirão". A revisão trouxe também uma Grande Calabresa, o endereço "Rua Um, 10" e o Pix, que vinham do carrinho e do histórico de um teste anterior; a IA não perguntou endereço nem pagamento e o pedido #2 foi gravado assim. Causa: a sessão nunca expirava, então carrinho, revisão pendente e histórico ficavam guardados por tempo indeterminado.
+- **Correção (`session-expiry.js`):** na leitura, sessão parada há mais de 3 horas volta ao começo e guarda só o nome do cliente. Atendimento humano em andamento não expira. Vale para Telegram e Instagram, inclusive na leitura feita pelo atendimento humano.
+- O pedido #2 é de teste; pode ser encerrado com `/status 2 cancelado`.
+
+Testes: 5 novos (113 no total).
