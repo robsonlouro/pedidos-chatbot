@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { DateTime } from 'luxon';
 
 process.env.TELEGRAM_BOT_TOKEN ||= 'test-token';
-const { answerWithAI, createTools, REVIEW_MESSAGE, TOOL_FAILURE_MESSAGE } = await import('../src/ai.js');
+const { answerWithAI, createTools, DUPLICATE_MESSAGE, REVIEW_FOOTER, REVIEW_MESSAGE, TOOL_FAILURE_MESSAGE } = await import('../src/ai.js');
 const { defaultBusinessRuntime: runtime } = await import('../src/business.js');
 const { businessIdentity } = await import('../src/identity.js');
 const { createMemoryOrderRepository } = await import('../src/order-repository.js');
@@ -68,7 +68,8 @@ test('one message can build the whole order with sequential tools', async () => 
       (m) => { results.push(lastResult(m)); return say('Confere o resumo? Total de R$ 76,00.'); },
     ]),
   });
-  assert.equal(reply, 'Confere o resumo? Total de R$ 76,00.');
+  assert.match(reply.replace(/ /g, ' '), /Total: R\$ 76,00/, 'a resposta é o resumo oficial, não o texto do modelo');
+  assert.ok(reply.endsWith(REVIEW_FOOTER));
   assert.equal(results.length, 5);
   assert.ok(results.every((result) => result.ok), JSON.stringify(results));
   assert.match(results[4].resumo.replace(/ /g, ' '), /Total: R\$ 76,00/);
@@ -98,7 +99,7 @@ test('reviewing attaches the confirmation and never places the order by itself',
   assert.equal(review.message, REVIEW_MESSAGE);
   assert.match(review.resumo.replace(/ /g, ' '), /Total: R\$ 40,00/);
   assert.ok(effects.review?.confirmationKey);
-  assert.equal(reply, 'Resumo: 1 pizza média de calabresa, R$ 40,00. Confirma?', 'Markdown removido');
+  assert.equal(reply, `${review.resumo}\n\n${REVIEW_FOOTER}`, 'o resumo do modelo é trocado pelo oficial');
   assert.equal(repository.orders.length, 0);
   const session = await sessions.getSession(identity);
   assert.equal(session.pendingOrder.confirmationKey, effects.review.confirmationKey);
@@ -123,14 +124,18 @@ test('changing the cart through the AI drops a previous review', async () => {
       () => say('Confirma?'),
     ]),
   });
-  assert.ok((await sessions.getSession(identity)).pendingOrder);
-  await answerWithAI({
+  const oldKey = (await sessions.getSession(identity)).pendingOrder.confirmationKey;
+  const next = {};
+  const reply = await answerWithAI({
     identity, text: 'põe uma água também', customerName: 'Rui', session: await sessions.getSession(identity),
-    runtime, sessions, orderService, repository, effects: {}, now,
+    runtime, sessions, orderService, repository, effects: next, now,
     modelClient: scripted([() => call('adicionar_item', { produto: 'agua' }), () => say('Adicionei a água.')]),
   });
-  assert.equal((await sessions.getSession(identity)).pendingOrder, null);
-  assert.equal(await orderService.answerTyped({ identity, text: 'sim', session: await sessions.getSession(identity) }), null);
+  // O código revisa de novo: chave nova, resumo com a água; a chave antiga não confirma mais nada.
+  assert.match(reply, /Água/);
+  assert.notEqual(next.review.confirmationKey, oldKey);
+  assert.equal((await sessions.getSession(identity)).pendingOrder.confirmationKey, next.review.confirmationKey);
+  assert.equal((await orderService.confirm({ identity, confirmationKey: oldKey })).status, 'stale');
   assert.equal(repository.orders.length, 0);
 });
 
@@ -182,6 +187,49 @@ test('a cart change after review in the same turn removes the review buttons', a
       () => say('Adicionei a água. Quer revisar?'),
     ]),
   });
+  // A revisão do meio do turno caiu; o código revisou o carrinho final, já com a água.
+  assert.match(effects.review.summary, /Água/);
+  assert.equal((await sessions.getSession(identity)).pendingOrder.confirmationKey, effects.review.confirmationKey);
+});
+
+test('the same add repeated in one message does not double the cart (incident of 14/11/2026)', async () => {
+  const { sessions, repository, orderService, identity } = setup();
+  const effects = {};
+  const results = [];
+  const reply = await answerWithAI({
+    identity, text: 'grande meia calabresa meia margherita e uma coca 2 litros, entrega na Rua das Acácias, 45 - Jardim América, pix',
+    customerName: 'Ana', session: await sessions.getSession(identity), runtime, sessions, orderService, repository, effects, now,
+    modelClient: scripted([
+      () => ({ role: 'assistant', content: null, tool_calls: [
+        { id: 'a', type: 'function', function: { name: 'adicionar_pizza', arguments: JSON.stringify({ tamanho: 'grande', sabores: ['calabresa', 'margherita'] }) } },
+        { id: 'b', type: 'function', function: { name: 'adicionar_item', arguments: JSON.stringify({ produto: 'coca-2l' }) } },
+        { id: 'c', type: 'function', function: { name: 'definir_entrega', arguments: JSON.stringify({ tipo: 'entrega', endereco: 'Rua das Acácias, 45 - Jardim América' }) } },
+        { id: 'd', type: 'function', function: { name: 'definir_pagamento', arguments: JSON.stringify({ forma: 'pix' }) } },
+      ] }),
+      () => ({ role: 'assistant', content: null, tool_calls: [
+        { id: 'e', type: 'function', function: { name: 'adicionar_pizza', arguments: JSON.stringify({ tamanho: 'grande', sabores: ['calabresa', 'margherita'] }) } },
+        { id: 'f', type: 'function', function: { name: 'adicionar_item', arguments: JSON.stringify({ produto: 'coca-2l' }) } },
+      ] }),
+      (m) => { results.push(JSON.parse(m.at(-2).content), JSON.parse(m.at(-1).content)); return say('Parece que houve um erro. Você pediu 1 pizza e 1 coca, total R$ 76,00. Confirma?'); },
+    ]),
+  });
+  assert.ok(results.every((result) => result.duplicate && result.message === DUPLICATE_MESSAGE));
+  assert.equal((await sessions.getSession(identity)).cart.lines.length, 2);
+  assert.match(reply.replace(/ /g, ' '), /Total: R\$ 76,00/);
+  assert.doesNotMatch(reply, /erro/, 'o texto inventado pelo modelo não vai para o cliente');
+  assert.ok(effects.review, 'o código revisou mesmo sem o modelo chamar revisar_pedido');
+  assert.equal(repository.orders.length, 0);
+});
+
+test('an incomplete cart keeps the model reply and shows no buttons', async () => {
+  const { sessions, repository, orderService, identity } = setup();
+  const effects = {};
+  const reply = await answerWithAI({
+    identity, text: 'uma grande de calabresa', customerName: 'Ana', session: await sessions.getSession(identity),
+    runtime, sessions, orderService, repository, effects, now,
+    modelClient: scripted([() => call('adicionar_pizza', { tamanho: 'grande', sabores: ['calabresa'] }), () => say('Anotado! Entrega ou retirada?')]),
+  });
+  assert.equal(reply, 'Anotado! Entrega ou retirada?');
   assert.equal(effects.review, undefined);
-  assert.equal((await sessions.getSession(identity)).pendingOrder, null);
+  assert.equal((await sessions.getSession(identity)).pendingOrder ?? null, null);
 });
