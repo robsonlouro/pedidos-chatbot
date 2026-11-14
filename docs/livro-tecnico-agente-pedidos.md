@@ -22,6 +22,9 @@ Um agente de vendas por chat que recebe pedidos de um negócio (exemplo: pizzari
 | `src/order-service.js` | Revisão, confirmação (botão ou texto), gravação idempotente, aviso à equipe, mudança de status e aviso ao cliente. |
 | `src/order-repository.js` | Pedidos no Supabase (`orders`) ou em memória. |
 | `src/ai.js` | Ferramentas, prompt e laço do modelo (até 8 rodadas, porque um pedido completo numa mensagem pede até 5 ferramentas em sequência). Com o pedido completo, a resposta é o resumo oficial do código, com revisão automática se o modelo não revisou; inclusões repetidas na mesma mensagem são ignoradas. |
+| `src/delivery-zones.js` | Bairros atendidos e taxa de cada um: validação da lista, busca pelo nome (acentos, apelidos, "morro do/da", bairro no meio do endereço) e sugestões quando não acha. |
+| `src/delivery-zones-repository.js` | Lê os bairros da tabela `delivery_zones` e troca a lista do runtime; banco vazio, fora do ar ou com linha inválida mantém a lista atual. |
+| `scripts/delivery-zones-seed.js` | Gera o SQL inicial dos bairros a partir do arquivo do negócio. |
 | `src/review-buttons.js` | Decide quando os botões da revisão saem da mensagem e os remove sem deixar uma falha do Telegram atrapalhar a resposta. |
 | `src/index.js` | Telegram: comandos do cliente e da equipe, botões, atendimento humano e servidor do webhook. |
 | Herdados sem mudança | `identity.js`, `conversation-history.js`, `plain-text.js`, `handoff*.js`, `supabase-session-store.js`, `webhook-security.js`, `log-safety.js`. |
@@ -29,12 +32,14 @@ Um agente de vendas por chat que recebe pedidos de um negócio (exemplo: pizzari
 ## 4. Dados
 
 - `conversation_sessions`: estado da conversa por `(business_id, channel, channel_user_id)`: carrinho, revisão pendente, histórico curto e atendimento humano.
+- `delivery_zones`: bairros por negócio, com região, apelidos, taxa em centavos e `active`. O bot relê a cada 5 minutos; a taxa fica gravada no carrinho no momento da entrega, então mudar a tabela não altera um pedido já revisado.
 - `orders`: número sequencial (`order_number`), itens com preço congelado no momento do pedido, subtotal, taxa e total em centavos (o banco confere `total = subtotal + taxa`), entrega, pagamento, status e `idempotency_key` única por negócio.
 
 ## 5. Decisões do MVP
 
 - Pagamento sem integração: dinheiro ou cartão na entrega/retirada, ou Pix manual (chave enviada depois da confirmação; a equipe confere o comprovante).
-- Taxa de entrega fixa; sem cálculo por distância.
+- Taxa de entrega por bairro (tabela `delivery_zones`), em faixas de distância da pizzaria; sem consulta a mapas. Negócio sem lista de bairros usa a taxa fixa `fulfillment.delivery.fee`.
+- Configuração no banco, editada pela pessoa usuária no painel do Supabase (14/11/2026): começa pelos bairros; cardápio e horário seguem no arquivo por enquanto. Uma tela de administração fica para quando houver cliente.
 - O cliente não cancela sozinho um pedido já enviado; usa `/humano`, e a equipe cancela com `/status N cancelado`.
 
 ## 6. Histórico
@@ -103,3 +108,16 @@ Com a versão d858e5b no ar, o pedido "uma pizza média de calabresa, retirada, 
 3. **Token do bot no log.** No deploy, o `setWebhook` deu `ETIMEDOUT` (a rede oscilou; o webhook anterior continuou valendo). O `FetchError` traz a URL da chamada, e a URL da API do Telegram contém o token do bot. `safeError` copiava `message` e `stack` sem filtro, e o token apareceu no log do Render. Agora todo texto registrado passa por `redactSecrets`, que troca `bot<números>:<token>` por `bot<token>`; `safeError` também segue `cause`, além de `error`. **O token exposto precisa ser trocado no BotFather** e atualizado no Render. O `barbearia-chatbot` tem o mesmo `safeError` e recebe a mesma correção.
 
 Testes: 8 novos (82 no total), incluindo a repetição do incidente. As seis proteções novas foram retiradas uma a uma, e cada retirada derrubou ao menos um teste.
+
+### 6.8 Taxa de entrega por bairro (14/11/2026)
+
+A pessoa usuária pediu taxa por bairro em Santos, com a pizzaria no Campo Grande, começando em R$ 5 e subindo com a distância, mais R$ 2 nos morros. A configuração fica no banco, editada por ela no painel do Supabase.
+
+- **Lista:** os 53 bairros da área insular do Decreto nº 9.653/2022 (Prefeituras Regionais de Santos), sem as áreas do porto. A Área Continental fica fora (não entregamos).
+- **Faixas:** distância em linha reta do Campo Grande até cada bairro, com coordenadas do OpenStreetMap (Nominatim): até 1,5 km R$ 5; até 2,5 km R$ 7; até 3,5 km R$ 9; até 5 km R$ 11; acima R$ 13. Morros: R$ 2 a mais que a faixa. Quatro bairros não foram achados no mapa (Vila Hayden, Vila Haddad, Morro Embaré, Morro Pacheco) e entraram pela faixa dos vizinhos.
+- **Busca:** ignora acento, maiúsculas e "do/da/de"; aceita apelidos ("Vila Matias", "Nova Cintra"); acha o bairro no meio do endereço, preferindo o nome mais longo ("Morro do Saboó" não vira "Saboó"). Sem acerto, sugere nomes parecidos sem considerar palavras comuns como "Vila" e "Morro".
+- **Fluxo:** `definir_entrega` recebe `bairro`; sem bairro ou fora da lista, a entrega é recusada com a explicação. A nova ferramenta `consultar_taxa_entrega` responde "quanto é a entrega no Gonzaga?" sem mexer no pedido. A taxa fica gravada no carrinho (`feeCents`); carrinho antigo, com entrega sem bairro, pede o bairro antes de fechar.
+- **Banco:** tabela `delivery_zones` no `schema.sql` e lista inicial em `supabase/seed-delivery-zones-pizzaria-bella.sql`. O servidor lê na partida e a cada 5 minutos; se o banco estiver vazio, fora do ar ou com linha inválida, mantém a lista do arquivo (ou a última boa).
+- **Também:** o pagamento aparece como "na retirada" quando a pessoa vai buscar (antes dizia "Dinheiro na entrega" num pedido de retirada); o endereço de retirada do exemplo passou para o Campo Grande; o prompt reforça que a IA chama as ferramentas na mesma resposta em vez de dizer "um momento" (visto no teste das 12:59).
+
+Testes: 14 novos (96 no total). As proteções novas foram retiradas uma a uma, e cada retirada derrubou ao menos um teste; um filtro redundante foi removido por isso.

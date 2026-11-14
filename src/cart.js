@@ -85,19 +85,39 @@ export function setQuantity(value, lineId, quantity) {
 
 const FULFILLMENT_TYPES = { entrega: 'delivery', delivery: 'delivery', retirada: 'pickup', retirar: 'pickup', pickup: 'pickup', balcao: 'pickup' };
 
-export function setFulfillment(runtime, value, { type, address, reference } = {}) {
+// Bairro da entrega e a taxa dele. Sem lista de bairros, vale a taxa fixa.
+export function findDeliveryZone(runtime, neighborhood, address = '') {
+  if (!runtime.usesZones()) return { ok: true, zone: null };
+  const said = String(neighborhood ?? '').trim();
+  const { zone, suggestions } = runtime.zones.find(said || address);
+  if (zone) return { ok: true, zone };
+  if (!said) return fail('Para entrega, informe o bairro.');
+  const hint = suggestions.length ? ` Você quis dizer: ${suggestions.join(', ')}?` : ' Confirme o nome do bairro; fora da nossa lista não fazemos entrega.';
+  return fail(`Não encontrei o bairro "${said.slice(0, 60)}" na nossa área de entrega.${hint}`);
+}
+
+export function setFulfillment(runtime, value, { type, address, neighborhood, reference } = {}) {
   const cart = normalizeCart(value);
   const kind = FULFILLMENT_TYPES[normalizeText(type)];
   if (!kind) return fail('Escolha entrega ou retirada.');
   if (!runtime.fulfillment[kind].enabled) return fail(kind === 'delivery' ? 'Esta pizzaria não faz entrega.' : 'Esta pizzaria não aceita retirada.');
   if (kind === 'pickup') return { ok: true, cart: { ...cart, fulfillment: { type: 'pickup' } } };
   const street = String(address ?? '').trim();
-  if (street.length < 8) return fail('Para entrega, informe o endereço completo (rua, número e bairro).');
+  if (street.length < 8) return fail('Para entrega, informe o endereço completo (rua e número).');
+  const found = findDeliveryZone(runtime, neighborhood, street);
+  if (!found.ok) return found;
   const fulfillment = { type: 'delivery', address: street.slice(0, 200) };
+  // A taxa fica gravada no carrinho: mudar a tabela depois da revisão não muda o total revisado.
+  if (found.zone) Object.assign(fulfillment, { neighborhood: found.zone.name, zoneId: found.zone.id, feeCents: found.zone.feeCents });
   const note = cleanNotes(reference);
   if (note) fulfillment.reference = note;
   return { ok: true, cart: { ...cart, fulfillment } };
 }
+
+const deliveryFeeOf = (runtime, fulfillment) => {
+  if (fulfillment?.type !== 'delivery') return 0;
+  return Number.isInteger(fulfillment.feeCents) ? fulfillment.feeCents : runtime.deliveryFeeCents();
+};
 
 const PAYMENT_ALIASES = { dinheiro: 'dinheiro', especie: 'dinheiro', cartao: 'cartao', credito: 'cartao', debito: 'cartao', maquininha: 'cartao', pix: 'pix' };
 
@@ -136,7 +156,7 @@ export function priceCart(runtime, value) {
     return { id: line.id, description: describeLine(runtime, line), quantity: line.quantity, unitCents, totalCents: unitCents * line.quantity };
   });
   const subtotalCents = lines.reduce((sum, line) => sum + line.totalCents, 0);
-  const deliveryFeeCents = cart.fulfillment?.type === 'delivery' ? runtime.deliveryFeeCents() : 0;
+  const deliveryFeeCents = deliveryFeeOf(runtime, cart.fulfillment);
   return { lines, subtotalCents, deliveryFeeCents, totalCents: subtotalCents + deliveryFeeCents };
 }
 
@@ -160,6 +180,10 @@ export function missingForCheckout(runtime, value, now) {
     missing.push(`O pedido mínimo é ${runtime.formatMoney(runtime.minimumOrderCents())} (sem a taxa de entrega).`);
   }
   if (!cart.fulfillment) missing.push('Falta escolher entrega ou retirada.');
+  // Carrinho de antes da taxa por bairro: a entrega precisa ser refeita com o bairro.
+  else if (cart.fulfillment.type === 'delivery' && runtime.usesZones() && !Number.isInteger(cart.fulfillment.feeCents)) {
+    missing.push('Falta informar o bairro da entrega.');
+  }
   if (!cart.payment) missing.push('Falta escolher a forma de pagamento.');
   if (cart.payment?.changeForCents !== undefined && cart.payment.changeForCents < totals.totalCents) {
     missing.push(`O troco precisa ser para um valor maior que o total (${runtime.formatMoney(totals.totalCents)}).`);
@@ -167,21 +191,23 @@ export function missingForCheckout(runtime, value, now) {
   return missing;
 }
 
-const PAYMENT_LABELS = { dinheiro: 'Dinheiro na entrega', cartao: 'Cartão na entrega', pix: 'Pix' };
+const PAYMENT_LABELS = { dinheiro: 'Dinheiro', cartao: 'Cartão', pix: 'Pix' };
 
-export function paymentLabel(runtime, payment) {
+// "Dinheiro na retirada" quando a pessoa vai buscar; "na entrega" nos demais casos.
+export function paymentLabel(runtime, payment, fulfillment = null) {
   if (!payment) return 'a definir';
-  const label = payment.method === 'dinheiro' && payment.changeForCents
-    ? `${PAYMENT_LABELS.dinheiro} (troco para ${runtime.formatMoney(payment.changeForCents)})`
-    : PAYMENT_LABELS[payment.method];
-  return label;
+  const when = fulfillment?.type === 'pickup' ? 'na retirada' : 'na entrega';
+  if (payment.method === 'pix') return PAYMENT_LABELS.pix;
+  const base = `${PAYMENT_LABELS[payment.method]} ${when}`;
+  return payment.method === 'dinheiro' && payment.changeForCents ? `${base} (troco para ${runtime.formatMoney(payment.changeForCents)})` : base;
 }
 
 export function fulfillmentLabel(runtime, fulfillment) {
   if (!fulfillment) return 'a definir';
   if (fulfillment.type === 'pickup') return `Retirada no balcão (${runtime.fulfillment.pickup.address}), em cerca de ${runtime.fulfillment.pickup.estimate}`;
   const reference = fulfillment.reference ? ` - ${fulfillment.reference}` : '';
-  return `Entrega em ${fulfillment.address}${reference} (cerca de ${runtime.fulfillment.delivery.estimate})`;
+  const neighborhood = fulfillment.neighborhood ? `, bairro ${fulfillment.neighborhood}` : '';
+  return `Entrega em ${fulfillment.address}${neighborhood}${reference} (cerca de ${runtime.fulfillment.delivery.estimate})`;
 }
 
 export function cartSummary(runtime, value) {
@@ -197,7 +223,7 @@ export function cartSummary(runtime, value) {
     `Total: ${runtime.formatMoney(totals.totalCents)}`,
     '',
     fulfillmentLabel(runtime, cart.fulfillment),
-    `Pagamento: ${paymentLabel(runtime, cart.payment)}`,
+    `Pagamento: ${paymentLabel(runtime, cart.payment, cart.fulfillment)}`,
   ].join('\n');
 }
 

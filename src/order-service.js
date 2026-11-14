@@ -69,7 +69,7 @@ export function createOrderService({ runtime, repository, sessions, notifyStaff,
   function placedText(order) {
     const lines = [`Pedido #${order.orderNumber} recebido! ✅`, '', ...order.items.map((item) => `${item.description} - ${runtime.formatMoney(item.totalCents)}`), ''];
     if (order.deliveryFeeCents) lines.push(`Taxa de entrega: ${runtime.formatMoney(order.deliveryFeeCents)}`);
-    lines.push(`Total: ${runtime.formatMoney(order.totalCents)}`, `Pagamento: ${paymentLabel(runtime, order.payment)}`, fulfillmentLabel(runtime, order.fulfillment));
+    lines.push(`Total: ${runtime.formatMoney(order.totalCents)}`, `Pagamento: ${paymentLabel(runtime, order.payment, order.fulfillment)}`, fulfillmentLabel(runtime, order.fulfillment));
     if (order.payment.method === 'pix') lines.push('', `Chave Pix: ${runtime.payment.pixKey}`, runtime.payment.pixInstructions || '');
     lines.push('', 'Avisaremos por aqui quando o pedido mudar de status. Para acompanhar, use /meuspedidos.');
     return lines.filter((line, index, all) => !(line === '' && all[index - 1] === '')).join('\n').trim();
@@ -83,7 +83,7 @@ export function createOrderService({ runtime, repository, sessions, notifyStaff,
       '',
       ...order.items.map((item) => item.description),
       '',
-      `Total: ${runtime.formatMoney(order.totalCents)} · ${paymentLabel(runtime, order.payment)}`,
+      `Total: ${runtime.formatMoney(order.totalCents)} · ${paymentLabel(runtime, order.payment, order.fulfillment)}`,
       fulfillmentLabel(runtime, order.fulfillment),
       '',
       `Atualizar: /status ${order.orderNumber} preparo | saiu | pronto | entregue | cancelado`,

@@ -35,10 +35,26 @@ create table if not exists public.orders (
 create index if not exists orders_customer_idx on public.orders (business_id, channel, channel_user_id, order_number desc);
 create index if not exists orders_open_idx on public.orders (business_id, status) where status not in ('entregue', 'cancelado');
 
+-- Bairros atendidos e taxa de entrega de cada um (14/11/2026). Editável no painel do Supabase;
+-- o bot relê a cada 5 minutos. Para parar de entregar num bairro, marque active = false.
+-- Lista inicial: supabase/seed-delivery-zones-pizzaria-bella.sql (gerada por scripts/delivery-zones-seed.js).
+create table if not exists public.delivery_zones (
+  business_id text not null,
+  id text not null check (id ~ '^[a-z0-9]+(-[a-z0-9]+)*$'),
+  name text not null check (length(trim(name)) > 0),
+  region text,
+  aliases text[] not null default '{}',
+  fee_cents integer not null check (fee_cents >= 0),
+  active boolean not null default true,
+  updated_at timestamptz not null default now(),
+  primary key (business_id, id)
+);
+
 alter table public.conversation_sessions enable row level security;
 alter table public.orders enable row level security;
+alter table public.delivery_zones enable row level security;
 
 -- Projetos novos do Supabase não liberam as tabelas automaticamente para a API;
 -- sem isto o bot recebe "permission denied" (14/11/2026). Só o servidor (service_role) acessa.
 grant usage on schema public to service_role;
-grant select, insert, update, delete on public.conversation_sessions, public.orders to service_role;
+grant select, insert, update, delete on public.conversation_sessions, public.orders, public.delivery_zones to service_role;

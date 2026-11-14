@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { DateTime } from 'luxon';
+import { createZoneBook, validateZones, zonesFromConfig } from './delivery-zones.js';
 
 // Configuração do negócio: cardápio, horários, entrega e pagamento.
 // Todo preço vira centavos aqui; nenhum cálculo de dinheiro usa ponto flutuante depois disso.
@@ -80,7 +81,13 @@ export function validateBusinessConfig(value) {
     issues.push('fulfillment precisa de delivery e pickup.');
   } else {
     if (!fulfillment.delivery.enabled && !fulfillment.pickup.enabled) issues.push('Habilite entrega, retirada ou as duas.');
-    if (fulfillment.delivery.enabled && !isMoney(fulfillment.delivery.fee)) issues.push('fulfillment.delivery.fee deve ser um valor em reais.');
+    const zones = fulfillment.delivery.zones;
+    if (zones !== undefined) {
+      if (!Array.isArray(zones) || zones.some((zone) => !isRecord(zone) || !isMoney(zone.fee))) issues.push('fulfillment.delivery.zones: cada bairro precisa de taxa (fee) em reais.');
+      else issues.push(...validateZones(zonesFromConfig(zones)).map((issue) => `fulfillment.delivery.zones: ${issue}`));
+    }
+    // Com bairros, a taxa vem de cada bairro; sem eles, vale a taxa fixa.
+    if (fulfillment.delivery.enabled && zones === undefined && !isMoney(fulfillment.delivery.fee)) issues.push('fulfillment.delivery.fee deve ser um valor em reais.');
     if (fulfillment.pickup.enabled && !isText(fulfillment.pickup.address)) issues.push('fulfillment.pickup.address é obrigatório com retirada.');
     if (!isMoney(fulfillment.minimumOrder ?? 0)) issues.push('fulfillment.minimumOrder deve ser um valor em reais.');
   }
@@ -121,6 +128,7 @@ export function createBusinessRuntime(definition) {
       .sort((a, b) => b.length - a.length)[0]?.entry || null;
   };
 
+  const zones = createZoneBook(zonesFromConfig(fulfillment.delivery.zones));
   const money = new Intl.NumberFormat(business.locale, { style: 'currency', currency: business.currency });
 
   function minutesOf(time) {
@@ -165,7 +173,11 @@ export function createBusinessRuntime(definition) {
       const item = menu.items.find((entry) => entry.id === itemId && entry.category !== 'pizza');
       return item ? toCents(item.price) : null;
     },
-    deliveryFeeCents: () => (fulfillment.delivery.enabled ? toCents(fulfillment.delivery.fee) : 0),
+    // Taxa fixa, usada só quando o negócio não tem lista de bairros.
+    deliveryFeeCents: () => (fulfillment.delivery.enabled && fulfillment.delivery.fee !== undefined ? toCents(fulfillment.delivery.fee) : 0),
+    // Bairros atendidos. Começa com a lista do arquivo; o servidor troca pela do banco (index.js).
+    zones,
+    usesZones: () => zones.size > 0,
     minimumOrderCents: () => toCents(fulfillment.minimumOrder ?? 0),
     formatMoney: (cents) => money.format(cents / 100),
     isOpen,

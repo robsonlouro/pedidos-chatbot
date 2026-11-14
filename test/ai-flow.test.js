@@ -4,7 +4,9 @@ import { DateTime } from 'luxon';
 
 process.env.TELEGRAM_BOT_TOKEN ||= 'test-token';
 const { answerWithAI, createTools, DUPLICATE_MESSAGE, REVIEW_FOOTER, REVIEW_MESSAGE, TOOL_FAILURE_MESSAGE } = await import('../src/ai.js');
-const { defaultBusinessRuntime: runtime } = await import('../src/business.js');
+const { createBusinessRuntime, defaultBusinessRuntime } = await import('../src/business.js');
+// Taxa fixa de R$ 8 (sem bairros): estes testes cobrem o fluxo da IA, não a tabela de bairros.
+const runtime = createBusinessRuntime({ ...defaultBusinessRuntime.business, fulfillment: { ...defaultBusinessRuntime.business.fulfillment, delivery: { enabled: true, fee: 8, estimate: '40 a 60 minutos' } } });
 const { businessIdentity } = await import('../src/identity.js');
 const { createMemoryOrderRepository } = await import('../src/order-repository.js');
 const { createOrderService } = await import('../src/order-service.js');
@@ -49,7 +51,7 @@ function setup() {
 
 test('no tool can place an order: placing is only for the button or a typed yes', () => {
   const names = createTools(runtime).map((tool) => tool.function.name);
-  assert.deepEqual(names, ['ver_cardapio', 'adicionar_pizza', 'adicionar_item', 'alterar_quantidade', 'ver_carrinho', 'definir_entrega', 'definir_pagamento', 'revisar_pedido', 'consultar_meus_pedidos']);
+  assert.deepEqual(names, ['ver_cardapio', 'adicionar_pizza', 'adicionar_item', 'alterar_quantidade', 'ver_carrinho', 'definir_entrega', 'consultar_taxa_entrega', 'definir_pagamento', 'revisar_pedido', 'consultar_meus_pedidos']);
 });
 
 test('one message can build the whole order with sequential tools', async () => {
