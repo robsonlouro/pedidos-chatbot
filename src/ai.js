@@ -1,7 +1,7 @@
 import OpenAI from 'openai';
 import { DateTime } from 'luxon';
 import { config } from './config.js';
-import { addItem, addPizza, cartFingerprint, cartSummary, normalizeCart, setFulfillment, setPayment, setQuantity } from './cart.js';
+import { addItem, addPizza, cartFingerprint, cartSummary, findDeliveryZone, normalizeCart, setFulfillment, setPayment, setQuantity } from './cart.js';
 import { appendTurn, sanitizeHistory } from './conversation-history.js';
 import { safeError } from './log-safety.js';
 import { plainText } from './plain-text.js';
@@ -51,11 +51,15 @@ export function createTools(runtime) {
       quantidade: { type: 'integer', minimum: 0, maximum: 20 },
     }, ['item_id', 'quantidade']),
     fn('ver_carrinho', 'Mostra itens, valores e total atuais do carrinho.'),
-    fn('definir_entrega', 'Define entrega (com endereço) ou retirada no balcão.', {
+    fn('definir_entrega', 'Define entrega (com endereço e bairro) ou retirada no balcão. A taxa de entrega depende do bairro e é calculada pelo sistema.', {
       tipo: { type: 'string', enum: ['entrega', 'retirada'] },
-      endereco: { type: 'string', description: 'Rua, número e bairro, exatamente como o cliente disse.' },
+      endereco: { type: 'string', description: 'Rua e número, exatamente como o cliente disse.' },
+      bairro: { type: 'string', description: 'Bairro da entrega, como o cliente disse (ex.: Gonzaga, Morro da Nova Cintra).' },
       referencia: { type: 'string', description: 'Complemento ou ponto de referência.' },
     }, ['tipo']),
+    fn('consultar_taxa_entrega', 'Informa se entregamos num bairro e qual a taxa, sem mudar o pedido.', {
+      bairro: { type: 'string' },
+    }, ['bairro']),
     fn('definir_pagamento', 'Define a forma de pagamento.', {
       forma: { type: 'string', enum: runtime.payment.methods },
       troco_para: { type: 'number', description: 'Só para dinheiro: valor da nota para o troco, em reais. Omita (ou use 0) se a pessoa não precisa de troco.' },
@@ -117,7 +121,12 @@ async function runTool(name, args, { identity, runtime: business, sessions, orde
     case 'alterar_quantidade':
       return updateCart(business, sessions, identity, (cart) => setQuantity(cart, args.item_id, args.quantidade));
     case 'definir_entrega':
-      return updateCart(business, sessions, identity, (cart) => setFulfillment(business, cart, { type: args.tipo, address: args.endereco, reference: args.referencia }));
+      return updateCart(business, sessions, identity, (cart) => setFulfillment(business, cart, { type: args.tipo, address: args.endereco, neighborhood: args.bairro, reference: args.referencia }));
+    case 'consultar_taxa_entrega': {
+      if (!business.usesZones()) return { ok: true, taxa: business.formatMoney(business.deliveryFeeCents()), observacao: 'taxa única para toda a área de entrega' };
+      const found = findDeliveryZone(business, args.bairro);
+      return found.ok ? { ok: true, bairro: found.zone.name, taxa: business.formatMoney(found.zone.feeCents) } : { ok: false, message: found.error };
+    }
     case 'definir_pagamento':
       return updateCart(business, sessions, identity, (cart) => setPayment(business, cart, { method: args.forma, changeFor: args.troco_para }));
     case 'ver_carrinho': {
@@ -149,8 +158,12 @@ function systemPrompt(business, session, now) {
   if (cart.lines.length) {
     try { cartState = cartSummary(business, cart); } catch { cartState = 'contém item que saiu do cardápio; peça para remover'; }
   }
+  const range = business.zones.feeRange();
+  const fee = range
+    ? `taxa conforme o bairro, de ${business.formatMoney(range.minCents)} a ${business.formatMoney(range.maxCents)}; só entregamos nos bairros cadastrados, então pergunte o bairro`
+    : `taxa ${business.formatMoney(business.deliveryFeeCents())}`;
   const options = [
-    fulfillment.delivery.enabled ? `entrega (taxa ${business.formatMoney(business.deliveryFeeCents())}, ${fulfillment.delivery.estimate})` : null,
+    fulfillment.delivery.enabled ? `entrega (${fee}; ${fulfillment.delivery.estimate})` : null,
     fulfillment.pickup.enabled ? `retirada em ${fulfillment.pickup.address} (${fulfillment.pickup.estimate})` : null,
   ].filter(Boolean).join('; ');
   return `Você é ${business.business.assistant.persona} da ${business.business.displayName}. Responda em português do Brasil, em texto simples (sem Markdown), com frases curtas.
@@ -173,7 +186,8 @@ Regras do sistema:
 - Só diga que algo mudou no pedido (itens, entrega, pagamento) depois que a ferramenta correspondente der ok nesta mensagem.
 - Não repita uma ferramenta que já deu ok nesta mensagem; cada chamada de adicionar soma itens ao carrinho.
 - Se a pessoa mudar algo depois da revisão, ajuste o carrinho e revise de novo.
-- Você só fala quando a pessoa escreve: nunca diga "um momento" ou "vou verificar"; se uma ferramenta falhar, peça desculpas e peça para tentar de novo em alguns minutos.
+- Você só fala quando a pessoa escreve: nunca diga "um momento", "vou verificar" ou "vou adicionar". Se já tem o que precisa, chame as ferramentas agora, nesta mesma resposta, em vez de anunciar que vai fazer. Se uma ferramenta falhar, peça desculpas e peça para tentar de novo em alguns minutos.
+- Taxa de entrega: nunca diga um valor de cabeça; use consultar_taxa_entrega ou definir_entrega. Se o bairro não for encontrado, repasse as sugestões ou diga que não entregamos lá.
 - Para falar com uma pessoa da equipe, oriente a enviar /humano.
 
 Carrinho atual:

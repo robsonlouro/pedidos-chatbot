@@ -14,6 +14,7 @@ import { createHandoffService, isHandoffActive } from './handoff-service.js';
 import { validateWebhookSecret, ignoreRepeatedUpdates, createTelegramWebhookHandler, catchHandlerErrors } from './webhook-security.js';
 import { safeError } from './log-safety.js';
 import { clearReviewButtons, shouldClearReviewButtons } from './review-buttons.js';
+import { refreshDeliveryZones } from './delivery-zones-repository.js';
 
 const bot = new Bot(config.telegramToken);
 // Antes de tudo: erro em handler vira log seguro e aviso ao cliente; reentregas não repetem ações.
@@ -24,6 +25,16 @@ const sessions = { getSession, saveSession, clearSession };
 const repository = supabase ? createSupabaseOrderRepository(supabase) : createMemoryOrderRepository();
 if (!supabase) console.warn('Supabase não configurado: pedidos ficam só na memória e somem ao reiniciar.');
 if (!config.staffIds.length) console.warn('TELEGRAM_STAFF_IDS vazio: ninguém recebe os pedidos novos.');
+
+// Bairros e taxas: a lista do banco substitui a do arquivo e é relida a cada 5 minutos.
+const ZONES_REFRESH_MS = 5 * 60 * 1000;
+if (supabase && runtime.business.fulfillment.delivery.enabled) {
+  const refresh = () => refreshDeliveryZones({ supabase, runtime }).then((result) => {
+    if (result.status === 'loaded') console.log(`Bairros de entrega carregados do banco: ${result.count}.`);
+  });
+  refresh();
+  setInterval(refresh, ZONES_REFRESH_MS).unref();
+}
 
 const identityFor = (ctx) => businessIdentity(runtime.businessId, 'telegram', ctx.chat.id);
 const nameOf = (ctx) => [ctx.from?.first_name, ctx.from?.last_name].filter(Boolean).join(' ') || 'Cliente';

@@ -19,7 +19,7 @@ Comandos da equipe (IDs em `TELEGRAM_STAFF_IDS`): `/pedidos` (em aberto), `/stat
 ## Regras de negócio
 
 - **Meia a meia:** até `maxFlavorsPerPizza` sabores, cobrado pelo sabor mais caro.
-- **Entrega ou retirada:** entrega soma a taxa fixa e exige endereço; retirada não tem taxa.
+- **Entrega ou retirada:** entrega exige endereço e bairro e soma a taxa do bairro (tabela `delivery_zones`); fora da lista de bairros, não entregamos. Retirada não tem taxa. Negócio sem lista de bairros usa a taxa fixa `fulfillment.delivery.fee`.
 - **Pedido mínimo:** sobre o subtotal, sem a taxa.
 - **Pagamento:** dinheiro (com troco) ou cartão na entrega/retirada, ou Pix com a chave enviada depois da confirmação.
 - **Horário:** fora do horário, o bot conversa, mas não fecha pedidos. Horários que passam da meia-noite são aceitos, e abertura igual ao fechamento (ex.: `00:00` às `00:00`) significa aberto 24 horas. O exemplo está 24 horas aberto para testes; ajuste antes de usar com clientes.
@@ -38,7 +38,7 @@ Em modo webhook (`POLLING=false`, padrão no Render), `TELEGRAM_WEBHOOK_SECRET` 
 
 ## Supabase
 
-Crie um projeto, abra o SQL Editor, **cole o conteúdo** de `supabase/schema.sql` (não o caminho) e execute. No Render, configure `SUPABASE_URL` e `SUPABASE_SERVICE_ROLE_KEY` como **Environment Variables**, não Secret Files: sem elas, sessões e pedidos ficam só na memória do processo e somem a cada deploy.
+Crie um projeto, abra o SQL Editor, **cole o conteúdo** de `supabase/schema.sql` (não o caminho) e execute. Depois, cole e execute `supabase/seed-delivery-zones-pizzaria-bella.sql` (bairros e taxas). As taxas são editadas no Table Editor, tabela `delivery_zones` (`fee_cents` em centavos; `active = false` para parar de entregar num bairro); o bot relê a cada 5 minutos. No Render, configure `SUPABASE_URL` e `SUPABASE_SERVICE_ROLE_KEY` como **Environment Variables**, não Secret Files: sem elas, sessões e pedidos ficam só na memória do processo e somem a cada deploy.
 
 Erros comuns na configuração:
 
@@ -51,6 +51,6 @@ Web Service Node, `npm install` e `npm start`. Variáveis: `TELEGRAM_BOT_TOKEN`,
 
 ## Outro negócio
 
-Copie `businesses/pizzaria-bella.v1.json`, ajuste cardápio, horários, entrega e pagamento, e aponte `BUSINESS_CONFIG_PATH` para o arquivo novo. A configuração é validada na partida: preço faltando para um tamanho, ID duplicado ou forma de pagamento desconhecida impedem o bot de subir.
+Copie `businesses/pizzaria-bella.v1.json`, ajuste cardápio, horários, entrega (com a lista de bairros em `fulfillment.delivery.zones`) e pagamento, gere o SQL dos bairros com `node scripts/delivery-zones-seed.js businesses/<arquivo>.json` e aponte `BUSINESS_CONFIG_PATH` para o arquivo novo. A configuração é validada na partida: preço faltando para um tamanho, ID duplicado ou forma de pagamento desconhecida impedem o bot de subir.
 
 Documentação técnica: `docs/livro-tecnico-agente-pedidos.md`. Para continuar o projeto com uma IA: `docs/prompt-de-continuidade.md`.
