@@ -2,10 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DateTime } from 'luxon';
 import { createBusinessRuntime, defaultBusinessRuntime, validateBusinessConfig } from '../src/business.js';
+import { addItem, addPizza, cartFingerprint, cartSummary, emptyCart, missingForCheckout, priceCart, removeLine, setFulfillment, setPayment, setQuantity } from '../src/cart.js';
 
 // Horário fixo nos testes: o arquivo de exemplo pode estar 24 horas aberto para demonstração.
 const runtime = createBusinessRuntime({ ...defaultBusinessRuntime.business, hours: { openingTime: '11:00', closingTime: '23:30', closedWeekdays: [] } });
-import { addItem, addPizza, cartFingerprint, cartSummary, emptyCart, missingForCheckout, priceCart, removeLine, setFulfillment, setPayment, setQuantity } from '../src/cart.js';
 
 const openNow = DateTime.fromISO('2026-11-13T20:00', { zone: 'America/Sao_Paulo' });
 const closedNow = DateTime.fromISO('2026-11-13T09:00', { zone: 'America/Sao_Paulo' });
