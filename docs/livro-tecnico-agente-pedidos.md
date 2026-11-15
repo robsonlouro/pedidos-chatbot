@@ -143,3 +143,10 @@ Testes: 12 novos (108 no total). Oito proteções foram retiradas uma a uma, e c
 - O pedido #2 é de teste; pode ser encerrado com `/status 2 cancelado`.
 
 Testes: 5 novos (113 no total).
+
+### 6.11 Primeiro pedido pelo Instagram e comandos sem barra (15/11/2026)
+
+- **Teste ponta a ponta:** em 15/11, por volta das 10:45, a pessoa usuária fez o pedido #3 pelo Direct do @ia_paranegocio, passando por Vitrine → Vendas → pedido → "Confirmar pedido". O pedido foi gravado com canal `instagram` e a equipe foi avisada. Antes disso, as falhas eram do serviço dormindo no Render (livro da vitrine, 5.4 e 5.5).
+- **Ajuste:** as respostas do núcleo citavam `/meuspedidos` e `/humano`, que são comandos do Telegram. No Instagram, `forInstagram` troca esses trechos por "meus pedidos" e "humano", que funcionam digitados. Vale para as respostas da porta e para os avisos de status enviados pela vitrine.
+
+Testes: 1 novo (114 no total).

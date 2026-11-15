@@ -7,7 +7,7 @@ process.env.TELEGRAM_BOT_TOKEN ||= 'test-token';
 const { createBusinessRuntime, defaultBusinessRuntime } = await import('../src/business.js');
 const { addPizza, emptyCart, setFulfillment, setPayment } = await import('../src/cart.js');
 const { CONFIRM_PREFIX, EDIT_PAYLOAD, REGISTER_FAILURE, createConversation, parseTextCommand, reviewButtons } = await import('../src/conversation.js');
-const { INSTAGRAM_PATH, createInstagramChannelHandler, createInstagramResponder, createVitrineSender, sameSecret } = await import('../src/instagram-channel.js');
+const { INSTAGRAM_PATH, createInstagramChannelHandler, createInstagramResponder, createVitrineSender, forInstagram, sameSecret } = await import('../src/instagram-channel.js');
 const { businessIdentity } = await import('../src/identity.js');
 const { createMemoryOrderRepository } = await import('../src/order-repository.js');
 const { createOrderService } = await import('../src/order-service.js');
@@ -74,6 +74,8 @@ test('botão Confirmar grava o pedido do Instagram e avisa a equipe; segundo toq
   const review = await ctx.orderService.review(ctx.identity);
   const first = await ctx.respond({ userId: '1789', payload: `${CONFIRM_PREFIX}${review.confirmationKey}`, text: 'Confirmar pedido', messageId: 'c1' });
   assert.match(first.replies[0].text, /Pedido #1 recebido/);
+  assert.match(first.replies[0].text, /"meus pedidos"/, 'sem comando de barra no Instagram');
+  assert.doesNotMatch(first.replies[0].text, /\/meuspedidos/);
   assert.equal(ctx.repository.orders.length, 1);
   assert.equal(ctx.repository.orders[0].channel, 'instagram');
   assert.match(ctx.staff[0], /instagram 1789/);
@@ -165,4 +167,13 @@ test('aviso de status ao cliente do Instagram sai pela vitrine, com o segredo', 
   const late = createVitrineSender({ url: 'https://v.example', secret: SECRET, fetchImpl: async () => ({ ok: false, status: 502, json: async () => ({ error: 'fora_da_janela' }) }) });
   await assert.rejects(late('1', 'x'), /fora_da_janela/);
   await assert.rejects(createVitrineSender({ url: '', secret: SECRET })('1', 'x'), /VITRINE_URL/);
+});
+
+test('textos com comandos de barra viram comandos digitados no Instagram', async () => {
+  assert.equal(forInstagram('Se tiver dúvidas, envie /humano.'), 'Se tiver dúvidas, escreva "humano".');
+  assert.equal(forInstagram('confira em /meuspedidos'), 'confira em "meus pedidos"');
+  const calls = [];
+  const sendInstagram = createVitrineSender({ url: 'https://v.example', secret: SECRET, fetchImpl: async (url, init) => { calls.push(init); return { ok: true }; } });
+  await sendInstagram('1', 'Seu pedido #2 foi cancelado pela pizzaria. Se tiver dúvidas, envie /humano.');
+  assert.match(JSON.parse(calls[0].body).text, /escreva "humano"/);
 });

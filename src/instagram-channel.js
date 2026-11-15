@@ -13,6 +13,12 @@ const SEEN_LIMIT = 2000;
 const COMMANDS_HINT = 'Você pode pedir "cardápio", "carrinho", "meus pedidos" ou "limpar" a qualquer momento.';
 const HUMAN_HINT = 'Para falar com uma pessoa da equipe, toque em "Trocar agente" e escolha "Falar conosco".';
 
+// Textos do núcleo citam comandos de barra do Telegram; no Instagram eles são digitados sem barra.
+export function forInstagram(text) {
+  return String(text ?? '').replaceAll('/meuspedidos', '"meus pedidos"').replaceAll('envie /humano', 'escreva "humano"').replaceAll('/humano', '"humano"');
+}
+const adapt = (reply) => ({ ...reply, text: forInstagram(reply.text) });
+
 export function sameSecret(received, expected) {
   if (!expected || typeof received !== 'string') return false;
   const a = Buffer.from(received);
@@ -45,7 +51,12 @@ function send(res, status, body) {
 export function createInstagramResponder({ conversation, runtime }) {
   const seen = new Set();
 
-  return async function respond({ userId, name, text, payload, messageId }) {
+  return async function respond(input) {
+    const result = await answer(input);
+    return { replies: result.replies.map(adapt) };
+  };
+
+  async function answer({ userId, name, text, payload, messageId }) {
     // A vitrine já barra reenvios do Meta; aqui é a segunda trava, pelo mesmo ID.
     if (messageId) {
       if (seen.has(messageId)) return { replies: [] };
@@ -74,7 +85,7 @@ export function createInstagramResponder({ conversation, runtime }) {
     // estiver marcada, orienta em vez de ficar em silêncio.
     if (result.handoff) return { replies: [{ text: HUMAN_HINT, buttons: [] }] };
     return { replies: result.replies };
-  };
+  }
 }
 
 export function createInstagramChannelHandler({ conversation, runtime, secret, log = console }) {
@@ -102,7 +113,7 @@ export function createVitrineSender({ url, secret, fetchImpl = fetch }) {
     const response = await fetchImpl(`${url.replace(/\/$/, '')}/send`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-vitrine-secret': secret },
-      body: JSON.stringify({ userId, text }),
+      body: JSON.stringify({ userId, text: forInstagram(text) }),
       signal: AbortSignal.timeout(15_000),
     });
     if (!response.ok) {
