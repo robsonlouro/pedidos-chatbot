@@ -107,18 +107,43 @@ export function createInstagramChannelHandler({ conversation, runtime, secret, l
 }
 
 // Avisos ao cliente do Instagram (ex.: status do pedido) pela vitrine: POST <vitrine>/send.
-export function createVitrineSender({ url, secret, fetchImpl = fetch }) {
+// No plano gratuito do Render, chamar a vitrine dormindo a partir de outro serviço do Render dá 502
+// e não a acorda; wake (Supabase, função wake_agent) a acorda por fora, e o envio é repetido.
+const RETRYABLE = new Set([502, 503, 504]);
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+export function createVitrineSender({
+  url, secret, fetchImpl = fetch, wake = null, totalMs = 75_000, retryDelayMs = 4_000, now = () => Date.now(), log = console,
+}) {
   return async function sendInstagram(userId, text) {
     if (!url || !secret) throw new Error('VITRINE_URL ou VITRINE_AGENT_SECRET não configurados.');
-    const response = await fetchImpl(`${url.replace(/\/$/, '')}/send`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-vitrine-secret': secret },
-      body: JSON.stringify({ userId, text: forInstagram(text) }),
-      signal: AbortSignal.timeout(15_000),
-    });
-    if (!response.ok) {
-      const detail = await response.json().catch(() => ({}));
-      throw new Error(`Vitrine recusou o aviso (${response.status}${detail?.error ? `: ${detail.error}` : ''}).`);
+    const deadline = now() + totalMs;
+    let woke = false;
+    for (;;) {
+      let response = null;
+      let failure = null;
+      try {
+        response = await fetchImpl(`${url.replace(/\/$/, '')}/send`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-vitrine-secret': secret },
+          body: JSON.stringify({ userId, text: forInstagram(text) }),
+          signal: AbortSignal.timeout(Math.max(1, Math.min(15_000, deadline - now()))),
+        });
+      } catch (error) {
+        failure = error;
+      }
+      if (response?.ok) return;
+      // A própria vitrine responde 502 com JSON ({ error }) quando o Instagram recusa o envio:
+      // isso é definitivo. O 502 do Render (vitrine dormindo) não traz esse JSON.
+      const detail = response ? await response.json().catch(() => null) : null;
+      const retry = failure || (RETRYABLE.has(response.status) && !detail?.error);
+      if (!retry) throw new Error(`Vitrine recusou o aviso (${response.status}${detail?.error ? `: ${detail.error}` : ''}).`);
+      if (deadline - now() <= retryDelayMs) throw failure || new Error(`Vitrine indisponível (${response.status}).`);
+      if (!woke && wake) {
+        woke = true;
+        Promise.resolve().then(wake).catch((error) => log.warn?.(`Não consegui acordar a vitrine: ${error?.message || error}`));
+      }
+      await sleep(retryDelayMs);
     }
   };
 }

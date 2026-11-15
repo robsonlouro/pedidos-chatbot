@@ -177,3 +177,18 @@ test('textos com comandos de barra viram comandos digitados no Instagram', async
   await sendInstagram('1', 'Seu pedido #2 foi cancelado pela pizzaria. Se tiver dúvidas, envie /humano.');
   assert.match(JSON.parse(calls[0].body).text, /escreva "humano"/);
 });
+
+test('vitrine dormindo (502 do Render): acorda pelo Supabase e repete o aviso', async () => {
+  const responses = [{ ok: false, status: 502, json: async () => { throw new Error('html'); } }, new TypeError('fetch failed'), { ok: true }];
+  let woke = 0;
+  const sendInstagram = createVitrineSender({
+    url: 'https://v.example', secret: SECRET, retryDelayMs: 1, wake: async () => { woke += 1; },
+    fetchImpl: async () => { const next = responses.shift(); if (next instanceof Error) throw next; return next; },
+  });
+  await sendInstagram('1', 'Seu pedido saiu!');
+  assert.equal(responses.length, 0, 'tentou de novo até dar certo');
+  assert.equal(woke, 1, 'acorda uma vez só');
+  let clock = 0;
+  const giveUp = createVitrineSender({ url: 'https://v.example', secret: SECRET, retryDelayMs: 10, totalMs: 50, now: () => (clock += 20), fetchImpl: async () => ({ ok: false, status: 503, json: async () => null }) });
+  await assert.rejects(giveUp('1', 'x'), /indisponível \(503\)/);
+});

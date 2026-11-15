@@ -150,3 +150,10 @@ Testes: 5 novos (113 no total).
 - **Ajuste:** as respostas do núcleo citavam `/meuspedidos` e `/humano`, que são comandos do Telegram. No Instagram, `forInstagram` troca esses trechos por "meus pedidos" e "humano", que funcionam digitados. Vale para as respostas da porta e para os avisos de status enviados pela vitrine.
 
 Testes: 1 novo (114 no total).
+
+### 6.12 Aviso de status pelo Instagram (15/11/2026)
+
+- `/status 3 preparo` respondeu "Não consegui avisar o cliente" porque faltava `VITRINE_URL` no Render. O Claude acrescentou a variável com `https://vitrine-instagram.onrender.com`.
+- `createVitrineSender` agora acorda a vitrine pelo Supabase (`wake_agent('vitrine')`) quando recebe 502/503/504 do Render ou erro de rede, e repete o envio por até 75 s. O 502 da própria vitrine, quando o Instagram recusa, vem com JSON `{ error }` e é definitivo. Detalhes no livro da vitrine, 5.5 e 5.7.
+
+Testes: 1 novo (115 no total).
