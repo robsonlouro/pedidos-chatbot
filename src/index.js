@@ -41,7 +41,13 @@ if (supabase && runtime.business.fulfillment.delivery.enabled) {
 
 // Vitrine do Instagram: segredo compartilhado (24+ caracteres) e endereço para os avisos.
 const vitrineSecret = process.env.VITRINE_AGENT_SECRET && process.env.VITRINE_AGENT_SECRET.length >= 24 ? process.env.VITRINE_AGENT_SECRET : null;
-const sendInstagram = createVitrineSender({ url: process.env.VITRINE_URL, secret: vitrineSecret });
+const sendInstagram = createVitrineSender({
+  url: process.env.VITRINE_URL,
+  secret: vitrineSecret,
+  // A vitrine dorme no Render gratuito; o Supabase a acorda por fora (função wake_agent, linha 'vitrine').
+  wake: supabase ? async () => { const { error } = await supabase.rpc('wake_agent', { p_agent: 'vitrine' }); if (error) throw new Error(error.message); } : null,
+});
+if (!process.env.VITRINE_URL) console.warn('VITRINE_URL ausente: avisos de status a clientes do Instagram não são enviados.');
 
 const identityFor = (ctx) => businessIdentity(runtime.businessId, 'telegram', ctx.chat.id);
 const nameOf = (ctx) => [ctx.from?.first_name, ctx.from?.last_name].filter(Boolean).join(' ') || 'Cliente';

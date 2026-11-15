@@ -19,7 +19,7 @@ Use este texto para retomar o projeto com uma IA.
 
 ## Estado — 14/11/2026
 
-- Código e testes prontos (114 testes); CI do GitHub em `.github/workflows/test.yml` (Node 22 e 24).
+- Código e testes prontos (115 testes); CI do GitHub em `.github/workflows/test.yml` (Node 22 e 24).
 - No ar: bot `@mvpcomerciobot`, serviço `pedidos-chatbot` no Render (projeto "MVP Comércio", https://pedidos-chatbot.onrender.com) e Supabase `comercio-chatbot` (antigo `barbearia-chatbot-dev` renomeado; as tabelas da barbearia continuam lá, sem uso).
 - `/start` verificado em 14/11 às 08:23. No primeiro pedido real (08:35), o modelo dobrou o carrinho e escreveu o próprio resumo, sem botões; corrigido com resumo oficial, revisão automática e trava de inclusão repetida (livro 6.4). Depois do deploy (08:44), o teste de ponta a ponta passou: resumo oficial com botões, pedido #1 gravado, aviso à equipe, toque duplo sem duplicar, `/status 1 preparo` com aviso ao cliente e `/meuspedidos` (livro 6.5). O pedido #1 de teste está "em preparo" no banco.
 - Os botões da revisão somem depois de usados (livro 6.6). No teste deles (livro 6.7): troco 0 passou a valer como "sem troco"; texto do modelo pedindo confirmação sem revisão é trocado pelo resumo oficial ou pela lista do que falta; o token do bot vazou no log do Render num erro de rede e agora é mascarado (o token precisa ser trocado no BotFather). Melhoria possível: separar o chat da equipe do chat de cliente nos testes.
@@ -27,5 +27,5 @@ Use este texto para retomar o projeto com uma IA.
 - O exemplo está aberto 24 horas (`00:00` às `00:00`) só para testes: ajustar o horário real antes de produção.
 - Instagram: porta `POST /channels/instagram/messages` para a vitrine (`robsonlouro/vitrine-instagram`), com núcleo de conversa sem canal (livro 6.9). Variáveis novas: `VITRINE_AGENT_SECRET` (igual na vitrine) e `VITRINE_URL`. No Telegram não há vitrine: cada agente tem o próprio bot.
 - Conversa parada há mais de 3 horas recomeça sem carrinho, revisão e histórico (livro 6.10); antes, um carrinho de teste antigo entrou no pedido #2.
-- Instagram funcionando de ponta a ponta: pedido #3 feito pelo Direct em 15/11 (livro 6.11). Comandos de barra são traduzidos para comandos digitados no Instagram.
+- Instagram funcionando de ponta a ponta: pedido #3 feito pelo Direct em 15/11 (livro 6.11). Comandos de barra são traduzidos para comandos digitados no Instagram. Avisos de status acordam a vitrine pelo Supabase; `VITRINE_URL` configurada no Render (livro 6.12).
 - Próximo (antigo): a mesma porta no agente de agendamento; teste ponta a ponta pelo Direct.
