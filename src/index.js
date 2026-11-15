@@ -16,12 +16,14 @@ import { clearReviewButtons, shouldClearReviewButtons } from './review-buttons.j
 import { refreshDeliveryZones } from './delivery-zones-repository.js';
 import { createConversation } from './conversation.js';
 import { withIdleExpiry } from './session-expiry.js';
+import { restoreCommandEntities } from './command-entities.js';
 import { INSTAGRAM_PATH, createInstagramChannelHandler, createVitrineSender } from './instagram-channel.js';
 
 const bot = new Bot(config.telegramToken);
 // Antes de tudo: erro em handler vira log seguro e aviso ao cliente; reentregas não repetem ações.
 bot.use(catchHandlerErrors());
 bot.use(ignoreRepeatedUpdates());
+bot.use(restoreCommandEntities());
 
 // Conversa parada há mais de 3 horas recomeça sem o carrinho e o histórico antigos.
 const sessions = withIdleExpiry({ getSession, saveSession, clearSession });

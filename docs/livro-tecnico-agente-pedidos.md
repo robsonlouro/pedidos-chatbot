@@ -157,3 +157,12 @@ Testes: 1 novo (114 no total).
 - `createVitrineSender` agora acorda a vitrine pelo Supabase (`wake_agent('vitrine')`) quando recebe 502/503/504 do Render ou erro de rede, e repete o envio por até 75 s. O 502 da própria vitrine, quando o Instagram recusa, vem com JSON `{ error }` e é definitivo. Detalhes no livro da vitrine, 5.5 e 5.7.
 
 Testes: 1 novo (115 no total).
+
+### 6.13 Comando colado como código e aviso de status confirmado (15/11/2026)
+
+- **Sintoma:** às 11:25, `/status 3 saiu` não teve resposta nenhuma. O pedido continuou "em preparo" e não houve erro no log.
+- **Causa:** o comando foi copiado de um bloco de código e chegou em formato monoespaçado. Nesse formato o Telegram não marca o texto como comando (`bot_command`), e o grammY ignora a mensagem; o tratador de texto também a descarta por começar com `/`.
+- **Correção:** o middleware `restoreCommandEntities` (`src/command-entities.js`) recoloca a marca de comando quando o texto começa com `/comando`.
+- **Teste às 15:16:** o mesmo comando digitado normalmente respondeu "Pedido #3: Saiu para entrega. Cliente avisado." e o Direct do Instagram recebeu "Seu pedido #3 saiu para entrega! 🛵". A vitrine estava dormindo e foi acordada pelo Supabase. O aviso de status pelo Instagram funciona de ponta a ponta.
+
+Testes: 5 novos (120 no total).
