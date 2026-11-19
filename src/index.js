@@ -18,6 +18,7 @@ import { createConversation } from './conversation.js';
 import { withIdleExpiry } from './session-expiry.js';
 import { restoreCommandEntities } from './command-entities.js';
 import { INSTAGRAM_PATH, createInstagramChannelHandler, createVitrineSender } from './instagram-channel.js';
+import { officeError } from './office-telemetry.js';
 
 const bot = new Bot(config.telegramToken);
 // Antes de tudo: erro em handler vira log seguro e aviso ao cliente; reentregas não repetem ações.
@@ -194,7 +195,7 @@ bot.on('message:text', async (ctx) => {
   for (const reply of result.replies) await send(ctx, reply);
 });
 
-bot.catch((error) => console.error('Bot error:', safeError(error)));
+bot.catch((error) => { console.error('Bot error:', safeError(error)); officeError(); });
 
 if (process.env.POLLING === 'true') {
   bot.start({ onStart: () => console.log(`${runtime.business.displayName}: bot de pedidos em modo polling.`) });

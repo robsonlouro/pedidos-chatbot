@@ -4,6 +4,7 @@ import { config } from './config.js';
 import { addItem, addPizza, cartFingerprint, cartSummary, findDeliveryZone, normalizeCart, setFulfillment, setPayment, setQuantity } from './cart.js';
 import { appendTurn, sanitizeHistory } from './conversation-history.js';
 import { safeError } from './log-safety.js';
+import { officeBusy, officeUsage } from './office-telemetry.js';
 import { plainText } from './plain-text.js';
 import { STATUS_LABELS } from './order-service.js';
 
@@ -232,8 +233,10 @@ export async function answerWithAI({ identity, text, customerName, session, runt
     await sessions.saveSession(identity, { ...latest, customerName: customerName || latest.customerName, history: appendTurn(history, { user: text, assistant: reply }) });
   }
 
+  officeBusy();
   for (let round = 0; round < MAX_ROUNDS; round += 1) {
     const response = await client.chat.completions.create({ model: config.openaiModel, messages, tools, tool_choice: 'auto', temperature: 0.2, max_tokens: 450 });
+    officeUsage(config.openaiModel, response.usage);
     const message = response.choices[0].message;
     messages.push(message);
     if (!message.tool_calls?.length) {
