@@ -88,7 +88,7 @@ export function createInstagramResponder({ conversation, runtime }) {
   }
 }
 
-export function createInstagramChannelHandler({ conversation, runtime, secret, log = console }) {
+export function createInstagramChannelHandler({ conversation, runtime, secret, limit = null, log = console }) {
   const respond = createInstagramResponder({ conversation, runtime });
   return async function handle(req, res) {
     // Qualquer erro inesperado vira 500: a vitrine nunca fica esperando sem resposta.
@@ -97,6 +97,10 @@ export function createInstagramChannelHandler({ conversation, runtime, secret, l
       let body;
       try { body = await readJson(req); } catch (error) { return send(res, error.status || 400, { error: error.message }); }
       if (typeof body?.userId !== 'string' || !body.userId.trim()) return send(res, 400, { error: 'userId é obrigatório' });
+      // Demonstração: texto livre conta no limite diário; botões não (demo-limit.js).
+      if (limit && typeof body.text === 'string' && body.text.trim() && !limit.allow(`instagram:${body.userId}`)) {
+        return send(res, 200, { replies: [{ text: limit.message, buttons: [] }] });
+      }
       return send(res, 200, await respond(body));
     } catch (error) {
       log.error('Falha ao atender mensagem do Instagram:', safeError(error));

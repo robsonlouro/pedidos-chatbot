@@ -1,6 +1,7 @@
 import { Bot, InlineKeyboard } from 'grammy';
 import { createServer } from 'node:http';
 import { config } from './config.js';
+import { createDemoLimit } from './demo-limit.js';
 import { defaultBusinessRuntime as runtime } from './business.js';
 import { supabase } from './db.js';
 import { getSession, saveSession, clearSession } from './store.js';
@@ -22,6 +23,9 @@ import { officeError } from './office-telemetry.js';
 
 const bot = new Bot(config.telegramToken);
 // Antes de tudo: erro em handler vira log seguro e aviso ao cliente; reentregas não repetem ações.
+const demoLimit = createDemoLimit({ exempt: config.staffIds });
+if (demoLimit.limit > 0) console.log(`Demonstração: até ${demoLimit.limit} mensagens por pessoa por dia.`);
+
 bot.use(catchHandlerErrors());
 bot.use(ignoreRepeatedUpdates());
 bot.use(restoreCommandEntities());
@@ -187,6 +191,8 @@ bot.callbackQuery('order:edit', async (ctx) => {
 bot.on('message:text', async (ctx) => {
   const text = ctx.message.text.trim();
   if (text.startsWith('/')) return;
+  // Demonstração: até DEMO_MESSAGE_LIMIT mensagens por pessoa por dia; depois, o contato (sem chamar a IA).
+  if (!demoLimit.allow(`telegram:${ctx.from?.id}`, ctx.from?.id)) return ctx.reply(demoLimit.message);
   const result = await conversation.message(identityFor(ctx), nameOf(ctx), text);
   if (result.handoff) {
     await notifyStaff(`💬 Mensagem durante atendimento humano\nCliente: ${nameOf(ctx)}\nChat ID: ${ctx.chat.id}\nMensagem: ${text}\n\nResponder: /responder ${ctx.chat.id} sua mensagem`).catch((error) => console.error('Falha ao repassar mensagem à equipe:', safeError(error)));
@@ -205,7 +211,7 @@ if (process.env.POLLING === 'true') {
   // Falha fechada: sem segredo real, qualquer um poderia forjar atualizações.
   const webhookSecret = validateWebhookSecret(process.env.TELEGRAM_WEBHOOK_SECRET);
   const handleUpdate = createTelegramWebhookHandler(bot, { secret: webhookSecret });
-  const handleInstagram = createInstagramChannelHandler({ conversation, runtime, secret: vitrineSecret });
+  const handleInstagram = createInstagramChannelHandler({ conversation, runtime, secret: vitrineSecret, limit: demoLimit });
   if (!vitrineSecret) console.warn('VITRINE_AGENT_SECRET ausente ou curto: a porta do Instagram recusa tudo.');
   const server = createServer(async (req, res) => {
     if (req.method === 'GET' && req.url === '/') {
